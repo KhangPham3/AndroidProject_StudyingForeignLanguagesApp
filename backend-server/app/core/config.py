@@ -1,0 +1,50 @@
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables or .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    PROJECT_NAME: str = "Personalized Language AI API"
+    API_V1_PREFIX: str = "/api/v1"
+
+    # Database
+    DATABASE_URL: str = "postgresql+asyncpg://ailang_user:change_me_in_local_env@localhost:5432/ailang_db"
+    DATABASE_SYNC_URL: str = "postgresql+psycopg://ailang_user:change_me_in_local_env@localhost:5432/ailang_db"
+
+    # Redis & Celery
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
+
+    # Security (must be overridden in .env for production)
+    JWT_SECRET_KEY: str = "dev-insecure-secret-override-in-env"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+
+    # AI Engine
+    USE_MOCK_AI: bool = True
+    AI_DEVICE: str = "cpu"
+    WHISPER_COMPUTE_TYPE: str = "int8"
+    WHISPER_MODEL_SIZE: str = "small.en"
+    WAV2VEC2_MODEL_NAME: str = "facebook/wav2vec2-lv-60-espeak-cv-ft"
+    DEBERTA_MODEL_NAME: str = "microsoft/deberta-v3-small"
+    SENTENCE_TRANSFORMER_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
+    GOP_LIGHTGBM_PATH: str = "models_weights/gop_lightgbm_model.pkl"
+
+    # Firebase Cloud Messaging
+    FCM_CREDENTIALS_PATH: str = ""
+
+    # Celery eager execution for local testing without Redis broker
+    CELERY_TASK_ALWAYS_EAGER: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,83 @@
+@startuml
+mainframe interaction Chẩn đoán phát âm thời gian thực (WS /ws/v1/speech/assess)
+title Sơ đồ Tuần tự 1 — Chẩn đoán phát âm thời gian thực (UC06.1 + UC06.5)
+autonumber
+skinparam shadowing false
+
+actor "nguoiHoc: User" as Learner
+boundary ":GUILuyenNoi" as UI
+boundary ":SpeechWebSocketClient" as WSClient
+control ":SpeechWSEndpoint" as WSEndpoint
+control ":SpeechAssessmentService" as SpeechSvc
+control ":FSRSSchedulerService" as FSRSSvc
+entity ":LearningItem" as ItemEntity
+entity ":SpeechAssessment" as SAEntity
+
+Learner -> UI : nhanMicro(itemId)
+activate UI
+
+UI -> WSClient : connect(itemId, jwtToken)
+activate WSClient
+
+WSClient -> WSEndpoint : WS Handshake /ws/v1/speech/assess/{itemId}?token=JWT
+activate WSEndpoint
+
+WSEndpoint -> ItemEntity : findById(itemId)
+activate ItemEntity
+ItemEntity -->> WSEndpoint : learningItem (contentText, ipaTranscription)
+deactivate ItemEntity
+
+WSEndpoint -->> WSClient : 101 Switching Protocols
+
+loop mỗi 30ms trong lúc người học nói
+  UI -> UI : recordPcmChunk(16bit, mono, 16kHz)
+  UI ->> WSClient : sendPcmChunk(pcm960Bytes)
+  WSClient ->> WSEndpoint : binaryFrame(pcm960Bytes)
+  WSEndpoint -> SpeechSvc : detectVoiceActivity(pcm960Bytes)
+  activate SpeechSvc
+  SpeechSvc -->> WSEndpoint : hasSpeech
+  deactivate SpeechSvc
+
+  opt có tiếng nói & có văn bản tạm mới
+    WSEndpoint -> SpeechSvc : processChunk(pcm960Bytes, contentText)
+    activate SpeechSvc
+    SpeechSvc -->> WSEndpoint : partialText
+    deactivate SpeechSvc
+    WSEndpoint ->> WSClient : JSON {"type":"partial", "text": partialText}
+    WSClient ->> UI : onPartialTranscript(partialText)
+  end
+end
+
+Learner -> UI : ketThucNoi()
+UI ->> WSClient : sendEndOfStream()
+WSClient ->> WSEndpoint : JSON {"action":"END_OF_STREAM"}
+
+alt buffer âm thanh rỗng / không có tiếng nói
+  WSEndpoint -->> WSClient : JSON {"type":"error", "message":"Kiểm tra Micro và đọc lại"}
+  WSClient -->> UI : onError(message)
+  UI -->> Learner : hienThiYeuCauDocLai()
+else có dữ liệu tiếng nói hợp lệ
+  WSEndpoint -> SpeechSvc : assessUtterance(pcmAudio, contentText, ipaTranscription)
+  activate SpeechSvc
+  SpeechSvc -->> WSEndpoint : result (scores, phonemes[])
+  deactivate SpeechSvc
+
+  WSEndpoint -> SAEntity : saveAssessment(scores, phonemes[])
+  activate SAEntity
+  SAEntity -->> WSEndpoint : assessmentId
+  deactivate SAEntity
+
+  WSEndpoint -> FSRSSvc : recordReview(userId, itemId, rating, now, null)
+  activate FSRSSvc
+  FSRSSvc -->> WSEndpoint : nextDueDate
+  deactivate FSRSSvc
+
+  WSEndpoint -->> WSClient : JSON {"type":"final", scores, phonemes[], next_due_date}
+  WSClient -->> UI : onFinalAssessment(result)
+  UI -->> Learner : toMauAmVi(GREEN / YELLOW / RED)
+end
+
+deactivate WSEndpoint
+deactivate WSClient
+deactivate UI
+@enduml

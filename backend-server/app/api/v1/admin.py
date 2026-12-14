@@ -1,0 +1,150 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.deps import require_roles
+from app.models.enums import SubmissionStatus, UserRole
+from app.models.models import Assignment, Submission, User
+from app.schemas.assignment import (
+    AgreementAnalyticsOut,
+    ApproveSubmissionRequest,
+    AssignmentCreate,
+    AssignmentOut,
+    AssignmentUpdate,
+    SubmissionOut,
+)
+from app.schemas.auth import UserAdminUpdateRequest, UserOut
+from app.services.co_grading_service import approve_submission, compute_agreement_analytics
+
+router = APIRouter(prefix="/admin", tags=["Admin & Lecturer Co-Grading"])
+
+
+@router.post("/assignments", response_model=AssignmentOut, status_code=status.HTTP_201_CREATED)
+async def create_assignment(
+    payload: AssignmentCreate,
+    current_user: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> Assignment:
+    """Create a new assignment (LECTURER or ADMIN)."""
+    assignment = Assignment(
+        created_by=current_user.user_id,
+        skill_type=payload.skill_type,
+        title=payload.title,
+        content_prompt=payload.content_prompt,
+        media_url=payload.media_url,
+        reference_answers=payload.reference_answers,
+    )
+    db.add(assignment)
+    await db.commit()
+    await db.refresh(assignment)
+    return assignment
+
+
+@router.put("/assignments/{assignment_id}", response_model=AssignmentOut)
+async def update_assignment(
+    assignment_id: UUID,
+    payload: AssignmentUpdate,
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> Assignment:
+    """Update an existing assignment (LECTURER or ADMIN)."""
+    res = await db.execute(select(Assignment).where(Assignment.assignment_id == assignment_id))
+    assignment = res.scalar_one_or_none()
+    if assignment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+
+    for field_name, value in payload.model_dump(exclude_unset=True).items():
+        setattr(assignment, field_name, value)
+
+    await db.commit()
+    await db.refresh(assignment)
+    return assignment
+
+
+@router.delete("/assignments/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_assignment(
+    assignment_id: UUID,
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Delete an assignment (LECTURER or ADMIN)."""
+    res = await db.execute(select(Assignment).where(Assignment.assignment_id == assignment_id))
+    assignment = res.scalar_one_or_none()
+    if assignment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+    await db.delete(assignment)
+    await db.commit()
+
+
+@router.get("/submissions", response_model=list[SubmissionOut])
+async def list_submissions_queue(
+    submission_status: SubmissionStatus | None = Query(default=SubmissionStatus.AI_PROCESSED, alias="status"),
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> list[Submission]:
+    """List submissions filtered by status for lecturer/admin co-grading queue."""
+    stmt = select(Submission).order_by(Submission.submitted_at.desc())
+    if submission_status is not None:
+        stmt = stmt.where(Submission.status == submission_status)
+    res = await db.execute(stmt)
+    return list(res.scalars().all())
+
+
+@router.put("/submissions/{submission_id}/approve", response_model=SubmissionOut)
+async def approve_submission_endpoint(
+    submission_id: UUID,
+    payload: ApproveSubmissionRequest,
+    current_user: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> Submission:
+    """Approve a submission with lecturer score/feedback and compute inter-rater agreement."""
+    return await approve_submission(
+        db=db,
+        submission_id=submission_id,
+        reviewer=current_user,
+        lecturer_score=payload.lecturer_score,
+        lecturer_feedback=payload.lecturer_feedback,
+    )
+
+
+@router.get("/analytics/agreement", response_model=AgreementAnalyticsOut)
+async def get_agreement_analytics(
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> AgreementAnalyticsOut:
+    """Return MAE, signed bias, and AI-lecturer agreement percentage."""
+    return await compute_agreement_analytics(db=db)
+
+
+@router.get("/users", response_model=list[UserOut])
+async def list_users(
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> list[User]:
+    """List all users (ADMIN only)."""
+    res = await db.execute(select(User).order_by(User.created_at.desc()))
+    return list(res.scalars().all())
+
+
+@router.put("/users/{user_id}", response_model=UserOut)
+async def update_user_admin(
+    user_id: UUID,
+    payload: UserAdminUpdateRequest,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Update user role, level, or active status (ADMIN only)."""
+    res = await db.execute(select(User).where(User.user_id == user_id))
+    user = res.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    for field_name, value in payload.model_dump(exclude_unset=True).items():
+        setattr(user, field_name, value)
+
+    await db.commit()
+    await db.refresh(user)
+    return user

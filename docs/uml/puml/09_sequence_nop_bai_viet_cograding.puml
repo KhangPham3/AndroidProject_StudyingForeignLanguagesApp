@@ -1,0 +1,120 @@
+@startuml
+mainframe interaction Nộp bài Viết & Chấm điểm song song AI - Giảng viên
+title Sơ đồ Tuần tự 2 — Nộp bài Viết & Chấm điểm song song AI - Giảng viên (UC06.4 + UC11)
+autonumber
+skinparam shadowing false
+
+actor "nguoiHoc: User" as Learner
+boundary ":GUINopBaiViet" as LearnerUI
+boundary ":GUIKetQua" as LearnerResultUI
+control ":SubmissionAPI" as SubAPI
+queue ":RedisBroker" as Redis
+control ":CeleryWorker" as Worker
+control ":NLPGradingService" as NLPSvc
+entity ":Submission" as SubEntity
+control ":AdminSubmissionAPI" as AdminAPI
+control ":CoGradingService" as CoGradeSvc
+control ":FCMService" as FCMSvc
+boundary ":GUIChamSongSong" as AdminUI
+actor "giangVien: User" as Lecturer
+
+== Giai đoạn 1: Nộp bài & Chấm điểm AI bất đồng bộ ==
+
+Learner -> LearnerUI : nhapVaNopBai(assignmentId, studentAnswer)
+activate LearnerUI
+
+LearnerUI -> SubAPI : POST /api/v1/submissions(assignmentId, studentAnswer)
+activate SubAPI
+
+SubAPI -> SubEntity : createSubmission(userId, assignmentId, studentAnswer, null)
+activate SubEntity
+SubEntity -->> SubAPI : submissionId (status = SUBMITTED)
+deactivate SubEntity
+
+SubAPI ->> Redis : enqueue grade_submission_task(submissionId)
+SubAPI -->> LearnerUI : HTTP 202 Accepted (submissionId)
+deactivate SubAPI
+
+LearnerUI -->> Learner : hienThi("AI đang phân tích bài làm...")
+deactivate LearnerUI
+
+Redis ->> Worker : dispatchTask(submissionId)
+activate Worker
+
+Worker -> NLPSvc : gradeSubmission(WRITING, studentAnswer, referenceAnswers)
+activate NLPSvc
+NLPSvc -> NLPSvc : checkGrammarSpelling(studentAnswer)
+NLPSvc -> NLPSvc : scoreEssayDeberta(studentAnswer, prompt)
+NLPSvc -->> Worker : (aiScore, aiFeedback)
+deactivate NLPSvc
+
+Worker -> SubEntity : updateAiResult(aiScore, aiFeedback)
+activate SubEntity
+SubEntity -->> Worker : OK (status = AI_PROCESSED)
+deactivate SubEntity
+deactivate Worker
+
+Learner -> LearnerUI : xemBaiDaNop()
+activate LearnerUI
+LearnerUI -> SubAPI : GET /api/v1/submissions/me
+activate SubAPI
+SubAPI -> SubEntity : findByUser(userId)
+activate SubEntity
+SubEntity -->> SubAPI : submissions[]
+deactivate SubEntity
+SubAPI -->> LearnerUI : HTTP 200 OK (aiScore, aiFeedback)
+deactivate SubAPI
+LearnerUI -->> Learner : hienThiDiemAI & gachChanLoi()
+deactivate LearnerUI
+
+== Giai đoạn 2: Giảng viên Chấm điểm song song & Phê duyệt ==
+
+Lecturer -> AdminUI : moHangDoiChamDiem()
+activate AdminUI
+
+AdminUI -> AdminAPI : GET /api/v1/admin/submissions?status=AI_PROCESSED
+activate AdminAPI
+AdminAPI -> CoGradeSvc : listQueue(AI_PROCESSED)
+activate CoGradeSvc
+CoGradeSvc -> SubEntity : findByStatus(AI_PROCESSED)
+activate SubEntity
+SubEntity -->> CoGradeSvc : pendingSubmissions[]
+deactivate SubEntity
+CoGradeSvc -->> AdminAPI : pendingSubmissions[]
+deactivate CoGradeSvc
+AdminAPI -->> AdminUI : HTTP 200 OK (pendingSubmissions[])
+deactivate AdminAPI
+AdminUI -->> Lecturer : hienThi2CotDoiChieu(studentAnswer, aiScore, aiFeedback)
+
+Lecturer -> AdminUI : nhapDiemVaPheDuyet(submissionId, lecturerScore, lecturerFeedback)
+AdminUI -> AdminAPI : PUT /api/v1/admin/submissions/{id}/approve(lecturerScore, lecturerFeedback)
+activate AdminAPI
+AdminAPI -> CoGradeSvc : approveSubmission(submissionId, reviewer, lecturerScore, lecturerFeedback)
+activate CoGradeSvc
+
+CoGradeSvc -> SubEntity : findById(submissionId)
+activate SubEntity
+SubEntity -->> CoGradeSvc : submission
+deactivate SubEntity
+
+CoGradeSvc -> SubEntity : approve(lecturerScore, lecturerFeedback, reviewerId)
+activate SubEntity
+SubEntity -> SubEntity : computeAgreement()
+SubEntity -->> CoGradeSvc : approvedSubmission (status = ADMIN_APPROVED)
+deactivate SubEntity
+
+CoGradeSvc ->> FCMSvc : sendGradeApprovedNotification(fcmToken, title, finalScore)
+activate FCMSvc
+FCMSvc ->> LearnerResultUI : pushNotification(title, finalScore)
+activate LearnerResultUI
+LearnerResultUI -->> Learner : hienThiThongBaoDiemChinhThuc()
+deactivate LearnerResultUI
+deactivate FCMSvc
+
+CoGradeSvc -->> AdminAPI : approvedSubmission
+deactivate CoGradeSvc
+AdminAPI -->> AdminUI : HTTP 200 OK (approvedSubmission)
+deactivate AdminAPI
+AdminUI -->> Lecturer : thongBao("Đã phê duyệt thành công")
+deactivate AdminUI
+@enduml

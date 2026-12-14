@@ -1,0 +1,50 @@
+@startuml
+title Lưu đồ Dòng Dữ liệu Cấp 0 (Context Diagram) — Hệ thống Học Ngoại ngữ Cá nhân hóa Tích hợp AI
+left to right direction
+skinparam shadowing false
+
+skinparam rectangle {
+  BackgroundColor<<external>> #FFFFFF
+  BorderColor<<external>> #222222
+  RoundCorner<<external>> 0
+  BackgroundColor<<process>> #EEF5FF
+  BorderColor<<process>> #1A56DB
+  RoundCorner<<process>> 30
+}
+
+rectangle "Người học" as E_Learner <<external>>
+rectangle "Giảng viên" as E_Lecturer <<external>>
+rectangle "Quản trị viên" as E_Admin <<external>>
+rectangle "Dịch vụ FCM" as E_FCM <<external>>
+
+rectangle "0\nHệ thống Học Ngoại ngữ\nCá nhân hóa Tích hợp AI" as P0 <<process>>
+
+' Luồng dữ liệu Người học <-> Hệ thống
+E_Learner --> P0 : Thông tin đăng ký / đăng nhập, FCM Token
+E_Learner --> P0 : Đánh giá thẻ ôn tập (Rating 1..4)
+E_Learner --> P0 : Luồng âm thanh luyện nói (PCM 16kHz) & Bài làm 4 kỹ năng
+E_Learner --> P0 : Gói dữ liệu ngoại tuyến (ReviewLog, Bài nộp nháp)
+
+P0 --> E_Learner : JWT Token & Hồ sơ người dùng
+P0 --> E_Learner : Lộ trình thẻ đến hạn & Trạng thái DSR mới
+P0 --> E_Learner : Kết quả chẩn đoán âm vị IPA, Điểm gợi ý AI & Điểm chính thức
+P0 --> E_Learner : Danh sách ID đã đồng bộ & Trạng thái DSR mới nhất
+
+' Luồng dữ liệu Giảng viên <-> Hệ thống
+E_Lecturer --> P0 : Thông tin đăng nhập
+E_Lecturer --> P0 : Dữ liệu học liệu, bài tập 4 kỹ năng & Đáp án mẫu
+E_Lecturer --> P0 : Điểm thẩm định & Lời phê duyệt
+E_Lecturer --> P0 : Yêu cầu báo cáo thống kê
+
+P0 --> E_Lecturer : JWT Token & Hồ sơ giảng viên
+P0 --> E_Lecturer : Danh sách học liệu, bài tập & Hàng đợi bài nộp chờ duyệt
+P0 --> E_Lecturer : Báo cáo thống kê độ đồng thuận AI - Giảng viên
+
+' Luồng dữ liệu Quản trị viên <-> Hệ thống
+E_Admin --> P0 : Thông tin đăng nhập & Yêu cầu phân quyền / trạng thái tài khoản
+P0 --> E_Admin : JWT Token, Danh sách tài khoản & Kết quả phân quyền
+
+' Luồng dữ liệu Hệ thống <-> Dịch vụ FCM
+P0 --> E_FCM : Yêu cầu thông báo kết quả phê duyệt (FCM Token, Điểm cuối)
+E_FCM --> P0 : Trạng thái chuyển phát thông báo
+@enduml

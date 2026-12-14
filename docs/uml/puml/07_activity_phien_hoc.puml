@@ -1,0 +1,73 @@
+@startuml
+title Sơ đồ Hoạt động — Quy trình một phiên học cá nhân hóa (UC05, UC06, UC07, UC11)
+skinparam shadowing false
+skinparam conditionStyle diamond
+
+|Người học (Android App)|
+start
+:Đăng nhập hệ thống;
+
+|Hệ thống (Backend & AI Services)|
+:Truy vấn thẻ đến hạn (due_date <= NOW)\nvà bài tập theo FSRS v6;
+
+|Người học (Android App)|
+:Xem lộ trình học cá nhân hóa;
+:Chọn phiên học / bài tập\n(Ôn thẻ / Nói / Nghe / Đọc / Viết);
+
+if () then ([Không có Internet - Offline])
+  :Thực hiện bài học từ Room Database (SQLite);
+  :Lưu ReviewLog / Bài nộp nháp cục bộ\n(is_synced = false);
+  :Xếp hàng đợi SyncWorker (WorkManager)\nchờ có mạng đồng bộ nền;
+  stop
+else ([Có Internet - Online])
+  :Gửi dữ liệu làm bài lên máy chủ;
+endif
+
+|Hệ thống (Backend & AI Services)|
+if () then ([Kỹ năng Nói - WebSocket])
+  :Nhận luồng audio PCM 16kHz (chunk 30ms);
+  :Lọc khoảng lặng (Silero VAD)\nvà nhận dạng văn bản (Faster-Whisper);
+  :Căn chỉnh CTC (Wav2Vec 2.0)\nvà chấm điểm GOP + LightGBM;
+  :Lưu SpeechAssessment & PhonemeDiagnostic;
+  :Cập nhật DSR (D, S, R) bằng FSRS v6\nvà tính due_date mới;
+  :Trả kết quả lỗi từng âm vị IPA (< 1.0s);
+
+  |Người học (Android App)|
+  :Xem phản hồi màu âm vị IPA\n(GREEN / YELLOW / RED) & điểm phát âm;
+  stop
+else ([Kỹ năng Nghe / Đọc / Viết - REST])
+  |Hệ thống (Backend & AI Services)|
+  :Lưu Submission (status = SUBMITTED)\nvà trả về HTTP 202 Accepted;
+  :Đẩy tác vụ grade_submission_task vào Redis / Celery;
+  if () then ([Kỹ năng Viết])
+    fork
+      :Kiểm tra ngữ pháp & chính tả\n(language_tool_python);
+    fork again
+      :Chấm ngữ nghĩa & bài luận\n(MiniLM / DeBERTa-v3-small);
+    end fork
+  else ([Kỹ năng Nghe / Đọc])
+    :So khớp đáp án điền khuyết\n(RapidFuzz Levenshtein >= 90%);
+  endif
+  :Lưu ai_score & ai_feedback\n(status = AI_PROCESSED);
+
+  |Người học (Android App)|
+  :Xem điểm gợi ý & phản hồi tức thì từ AI;
+
+  if () then ([Không cần Giảng viên duyệt])
+    stop
+  else ([Chờ Giảng viên thẩm định])
+    |Giảng viên / Quản trị viên (Streamlit)|
+    :Mở hàng đợi bài nộp (AI_PROCESSED)\nvà đối chiếu gợi ý từ AI;
+    :Nhập lecturer_score, lời phê\nvà nhấn Phê duyệt;
+
+    |Hệ thống (Backend & AI Services)|
+    :Gán final_score = lecturer_score,\ntính inter_rater_agreement = |ai_score - lecturer_score|;
+    :Cập nhật status = ADMIN_APPROVED;
+    :Gửi thông báo đẩy qua FCM;
+
+    |Người học (Android App)|
+    :Nhận thông báo đẩy &\nxem điểm chính thức;
+    stop
+  endif
+endif
+@enduml

@@ -1,0 +1,102 @@
+@startuml
+title Lưu đồ Dòng Dữ liệu Cấp 1 — Hệ thống Học Ngoại ngữ Cá nhân hóa Tích hợp AI
+top to bottom direction
+skinparam shadowing false
+skinparam nodesep 35
+skinparam ranksep 65
+
+skinparam rectangle {
+  BackgroundColor<<external>> #FFFFFF
+  BorderColor<<external>> #222222
+  RoundCorner<<external>> 0
+  BackgroundColor<<process>> #EEF5FF
+  BorderColor<<process>> #1A56DB
+  RoundCorner<<process>> 25
+}
+skinparam card {
+  BackgroundColor<<datastore>> #FFFBEB
+  BorderColor<<datastore>> #B45309
+}
+
+' --- 4 Tác nhân ngoài (cho phép lặp lại để tránh cắt chéo đường theo chuẩn DFD) ---
+rectangle "Người học" as E_Learner_Auth <<external>>
+rectangle "Người học" as E_Learner_Learn <<external>>
+rectangle "Giảng viên" as E_Lecturer_Auth <<external>>
+rectangle "Giảng viên" as E_Lecturer_Work <<external>>
+rectangle "Quản trị viên" as E_Admin <<external>>
+rectangle "Dịch vụ FCM" as E_FCM <<external>>
+
+' --- 6 Quá trình xử lý (khớp 1-1 BFD Cấp 1) ---
+rectangle "1.0\nQuản lý Tài khoản\n& Xác thực" as P1 <<process>>
+rectangle "2.0\nQuản lý Lộ trình\nFSRS v6" as P2 <<process>>
+rectangle "3.0\nLuyện tập 4 Kỹ năng\n& Chẩn đoán AI" as P3 <<process>>
+rectangle "4.0\nĐồng bộ Dữ liệu\nNgoại tuyến" as P4 <<process>>
+rectangle "5.0\nQuản lý Học liệu,\nBài tập & Chấm song song" as P5 <<process>>
+rectangle "6.0\nThống kê Độ đồng\nthuận AI - Giảng viên" as P6 <<process>>
+
+' --- 8 Kho dữ liệu (khớp 8 bảng PostgreSQL) ---
+card "D1 | users" as D1 <<datastore>>
+card "D2 | learning_items" as D2 <<datastore>>
+card "D3 | user_memory_states" as D3 <<datastore>>
+card "D4 | review_logs" as D4 <<datastore>>
+card "D5 | assignments" as D5 <<datastore>>
+card "D6 | submissions" as D6 <<datastore>>
+card "D7 | speech_assessments" as D7 <<datastore>>
+card "D8 | phoneme_diagnostics" as D8 <<datastore>>
+
+' === 1.0 Quản lý Tài khoản & Xác thực ===
+E_Learner_Auth --> P1 : Thông tin đăng ký / đăng nhập, FCM Token
+P1 --> E_Learner_Auth : JWT Token & Hồ sơ người dùng
+E_Lecturer_Auth --> P1 : Thông tin đăng nhập
+P1 --> E_Lecturer_Auth : JWT Token & Hồ sơ giảng viên
+E_Admin --> P1 : Thông tin đăng nhập & Yêu cầu phân quyền / trạng thái tài khoản
+P1 --> E_Admin : JWT Token, Danh sách tài khoản & Kết quả phân quyền
+P1 --> D1 : Dữ liệu tài khoản, FCM Token & vai trò
+D1 --> P1 : Thông tin xác thực & danh sách tài khoản
+
+' === 2.0 Quản lý Lộ trình FSRS v6 ===
+E_Learner_Learn --> P2 : Đánh giá thẻ ôn tập (Rating 1..4)
+P2 --> E_Learner_Learn : Lộ trình thẻ đến hạn & Trạng thái DSR mới
+D2 --> P2 : Danh sách thẻ học liệu
+D3 --> P2 : Trạng thái trí nhớ hiện tại
+P2 --> D3 : Trạng thái DSR & due_date mới
+P2 --> D4 : Bản ghi nhật ký ôn tập (ReviewLog)
+
+' === 3.0 Luyện tập 4 Kỹ năng & Chẩn đoán AI ===
+E_Learner_Learn --> P3 : Luồng âm thanh luyện nói (PCM 16kHz) & Bài làm 4 kỹ năng
+P3 --> E_Learner_Learn : Kết quả chẩn đoán âm vị IPA, Điểm gợi ý AI & Điểm chính thức
+D2 --> P3 : Nội dung mẫu & Phiên âm IPA
+D5 --> P3 : Đề bài tập & Đáp án mẫu / Rubric
+P3 --> D6 : Dữ liệu bài nộp, điểm gợi ý AI & phản hồi AI
+D6 --> P3 : Danh sách bài đã nộp & điểm phê duyệt
+P3 --> D7 : Bản ghi điểm phát âm 4 tiêu chí
+P3 --> D8 : Chi tiết lỗi từng âm vị IPA & điểm GOP
+P3 --> P2 : Điểm phát âm quy đổi Rating (1..4)
+
+' === 4.0 Đồng bộ Dữ liệu Ngoại tuyến ===
+E_Learner_Learn --> P4 : Gói dữ liệu ngoại tuyến (ReviewLog, Bài nộp nháp)
+P4 --> E_Learner_Learn : Danh sách ID đã đồng bộ & Trạng thái DSR mới nhất
+D4 --> P4 : Danh sách log_id đã tồn tại
+P4 --> P2 : Dữ liệu ReviewLog mới chưa đồng bộ
+D6 --> P4 : Danh sách submission_id đã tồn tại
+P4 --> D6 : Dữ liệu bài nộp nháp ngoại tuyến
+D3 --> P4 : Trạng thái trí nhớ mới nhất từ Server
+
+' === 5.0 Quản lý Học liệu, Bài tập & Chấm song song ===
+E_Lecturer_Work --> P5 : Dữ liệu học liệu, bài tập 4 kỹ năng & Đáp án mẫu
+E_Lecturer_Work --> P5 : Điểm thẩm định & Lời phê duyệt
+P5 --> E_Lecturer_Work : Danh sách học liệu, bài tập & Hàng đợi bài nộp chờ duyệt
+P5 --> D2 : Dữ liệu học liệu & phiên âm IPA
+P5 --> D5 : Dữ liệu bài tập cập nhật
+D5 --> P5 : Thông tin bài tập hiện có
+D6 --> P5 : Bài nộp trạng thái AI_PROCESSED
+P5 --> D6 : Điểm cuối, độ lệch & trạng thái ADMIN_APPROVED
+D1 --> P5 : FCM Token của người học
+P5 --> E_FCM : Yêu cầu thông báo kết quả phê duyệt (FCM Token, Điểm cuối)
+E_FCM --> P5 : Trạng thái chuyển phát thông báo
+
+' === 6.0 Thống kê Độ đồng thuận AI - Giảng viên ===
+E_Lecturer_Work --> P6 : Yêu cầu báo cáo thống kê
+D6 --> P6 : Tập bài nộp đã phê duyệt (ai_score, lecturer_score)
+P6 --> E_Lecturer_Work : Báo cáo thống kê độ đồng thuận AI - Giảng viên
+@enduml

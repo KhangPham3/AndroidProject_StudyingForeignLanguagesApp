@@ -1,0 +1,58 @@
+@startuml
+title Sơ đồ Use Case phân rã — UC06: Luyện tập & Kiểm tra 4 kỹ năng
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle stickman
+
+actor "Người học" as Learner
+
+rectangle "uc Luyện tập & Kiểm tra 4 kỹ năng" {
+  usecase UC06 as "Luyện tập & Kiểm tra 4 kỹ năng
+  --
+  extension points
+  Mất kết nối mạng"
+
+  usecase "Luyện kỹ năng Nói" as UC06_1
+  usecase "Luyện kỹ năng Nghe" as UC06_2
+  usecase "Luyện kỹ năng Đọc" as UC06_3
+  usecase "Luyện kỹ năng Viết" as UC06_4
+
+  usecase "Chẩn đoán lỗi phát âm\ntừng âm vị IPA" as UC06_5
+  usecase "Chấm tự động chính tả,\nngữ pháp & ngữ nghĩa" as UC06_6
+  usecase "Cập nhật trạng thái trí nhớ DSR\n& Lập lịch ôn tập" as UC06_7
+  usecase "Lưu cục bộ & Học ngoại tuyến" as UC07
+}
+
+actor "Speech AI Pipeline\n(VAD/Whisper/Wav2Vec2/GOP)" as SpeechAI
+actor "NLP AI Pipeline\n(RapidFuzz/MiniLM/DeBERTa)" as NLPAI
+actor "FSRS v6 Engine" as FSRS
+
+' Kết hợp Primary Actor
+Learner -- UC06
+
+' Tổng quát hóa 4 kỹ năng (Con --|> Cha; đặt Cha bên trái, Con ở giữa để luồng đi thẳng Trái -> Phải)
+UC06 <|-- UC06_1
+UC06 <|-- UC06_2
+UC06 <|-- UC06_3
+UC06 <|-- UC06_4
+
+' Bao gồm <<include>> hành vi AI bắt buộc (đi tiếp sang phải)
+UC06_1 .> UC06_5 : <<include>>
+UC06_1 .> UC06_7 : <<include>>
+UC06_2 .> UC06_6 : <<include>>
+UC06_3 .> UC06_6 : <<include>>
+UC06_4 .> UC06_6 : <<include>>
+
+' Mở rộng <<extend>> kèm Note đính trên đường nối
+UC06 <.up. UC07 : <<extend>>
+note on link
+  Điều kiện: thiết bị mất kết nối Internet
+  (Điểm mở rộng: Mất kết nối mạng)
+end note
+
+' Tác nhân phụ bị động
+UC06_5 --> SpeechAI
+UC06_6 --> NLPAI
+UC06_7 --> FSRS
+@enduml

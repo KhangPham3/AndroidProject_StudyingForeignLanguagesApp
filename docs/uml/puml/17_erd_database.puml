@@ -1,0 +1,130 @@
+@startuml
+title Mô hình Dữ liệu Vật lý (PDM / ERD mức Vật lý) — 8 bảng chuẩn 3NF + JSONB
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 70
+skinparam ranksep 70
+hide circle
+
+entity "users" as users {
+  * **user_id** : UUID <<PK>>
+  --
+  * email : VARCHAR(255) <<UNIQUE>>
+  * password_hash : VARCHAR(255)
+  * full_name : VARCHAR(255)
+  * role : user_role <<ENUM>>
+  * current_level : VARCHAR(50)
+    fcm_token : TEXT
+  * is_active : BOOLEAN
+  * created_at : TIMESTAMPTZ
+}
+
+entity "learning_items" as learning_items {
+  * **item_id** : UUID <<PK>>
+  --
+  * content_text : TEXT
+  * ipa_transcription : TEXT
+    sample_audio_url : TEXT
+  * difficulty_level : VARCHAR(50)
+  * topic_tag : VARCHAR(100)
+  * created_at : TIMESTAMPTZ
+}
+
+entity "user_memory_states" as user_memory_states {
+  * **state_id** : UUID <<PK>>
+  --
+  * user_id : UUID <<FK, UNIQUE(user_id, item_id)>>
+  * item_id : UUID <<FK, UNIQUE(user_id, item_id)>>
+  * difficulty : DOUBLE PRECISION
+  * stability : DOUBLE PRECISION
+  * retrievability : DOUBLE PRECISION
+  * due_date : TIMESTAMPTZ
+  * fsrs_weights : JSONB
+  * updated_at : TIMESTAMPTZ
+}
+
+entity "review_logs" as review_logs {
+  * **log_id** : UUID <<PK>>
+  --
+  * state_id : UUID <<FK>>
+  * user_id : UUID <<FK>>
+  * rating : INTEGER {1..4}
+  * elapsed_days : DOUBLE PRECISION
+  * reviewed_at : TIMESTAMPTZ
+}
+
+entity "assignments" as assignments {
+  * **assignment_id** : UUID <<PK>>
+  --
+  * created_by : UUID <<FK>>
+  * skill_type : skill_type <<ENUM>>
+  * title : VARCHAR(255)
+  * content_prompt : TEXT
+    media_url : TEXT
+  * reference_answers : JSONB
+  * created_at : TIMESTAMPTZ
+}
+
+entity "submissions" as submissions {
+  * **submission_id** : UUID <<PK>>
+  --
+  * user_id : UUID <<FK>>
+  * assignment_id : UUID <<FK>>
+  * student_answer : TEXT
+    ai_score : DOUBLE PRECISION
+  * ai_feedback : JSONB
+    lecturer_score : DOUBLE PRECISION
+    lecturer_feedback : TEXT
+    reviewed_by : UUID <<FK>>
+    final_score : DOUBLE PRECISION
+  * status : submission_status <<ENUM>>
+    inter_rater_agreement : DOUBLE PRECISION
+  * submitted_at : TIMESTAMPTZ
+    approved_at : TIMESTAMPTZ
+}
+
+entity "speech_assessments" as speech_assessments {
+  * **assessment_id** : UUID <<PK>>
+  --
+    submission_id : UUID <<FK, UNIQUE>>
+  * user_id : UUID <<FK>>
+    item_id : UUID <<FK>>
+  * accuracy_score : DOUBLE PRECISION
+  * fluency_score : DOUBLE PRECISION
+  * completeness_score : DOUBLE PRECISION
+  * prosody_score : DOUBLE PRECISION
+  * overall_score : DOUBLE PRECISION
+  * created_at : TIMESTAMPTZ
+}
+
+entity "phoneme_diagnostics" as phoneme_diagnostics {
+  * **diagnostic_id** : UUID <<PK>>
+  --
+  * assessment_id : UUID <<FK>>
+  * word_text : VARCHAR(255)
+  * expected_phoneme : VARCHAR(64)
+  * actual_phoneme : VARCHAR(64)
+  * gop_score : DOUBLE PRECISION
+  * start_ts : DOUBLE PRECISION
+  * end_ts : DOUBLE PRECISION
+  * is_error : BOOLEAN
+}
+
+' ==================== RELATIONSHIPS & CARDINALITIES ====================
+users ||--o{ user_memory_states : "(1,1) sở hữu (0,n)"
+learning_items ||--o{ user_memory_states : "(1,1) được theo dõi (0,n)"
+
+user_memory_states ||--o{ review_logs : "(1,1) có lịch sử (0,n)\nON DELETE CASCADE"
+users ||--o{ review_logs : "(1,1) thực hiện (0,n)"
+
+users ||--o{ assignments : "(1,1) tạo (0,n)\ncreated_by"
+assignments ||--o{ submissions : "(1,1) nhận bài nộp (0,n)"
+users ||--o{ submissions : "(1,1) nộp bài (0,n)\nuser_id"
+users |o--o{ submissions : "(0,1) phê duyệt (0,n)\nreviewed_by"
+
+submissions |o--o| speech_assessments : "(0,1) đánh giá phát âm (0,1)\nsubmission_id UNIQUE"
+users ||--o{ speech_assessments : "(1,1) được đánh giá (0,n)"
+learning_items |o--o{ speech_assessments : "(0,1) thuộc thẻ (0,n)"
+
+speech_assessments ||--o{ phoneme_diagnostics : "(1,1) phân tích âm vị (0,n)\nON DELETE CASCADE"
+@enduml

@@ -1,0 +1,31 @@
+@startuml
+title Sơ đồ Use Case phân rã — UC11: Chấm điểm song song cùng AI & Phê duyệt bài làm
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle stickman
+
+actor "Giảng viên" as Lecturer
+actor "Quản trị viên" as Admin
+Admin -|> Lecturer
+
+rectangle "uc Chấm điểm song song cùng AI & Phê duyệt bài làm" {
+  usecase "Xem danh sách bài nộp\nchờ duyệt" as UC11_1
+  usecase "Phê duyệt điểm &\nNhận xét bài làm" as UC11_2
+  usecase "Đối chiếu điểm gợi ý &\nPhản hồi lỗi từ AI" as UC11_3
+  usecase "Gửi thông báo đẩy\ncông bố điểm chính thức" as UC11_4
+}
+
+actor "Dịch vụ Thông báo đẩy\n(FCM)" as FCM
+
+' Primary Actors (không nối chuỗi workflow bằng <<include>>)
+Lecturer -- UC11_1
+Lecturer -- UC11_2
+
+' <<include>> chuẩn cho hành vi bắt buộc gắn liền phê duyệt
+UC11_2 .> UC11_3 : <<include>>
+UC11_2 .> UC11_4 : <<include>>
+
+' Secondary Passive Actor
+UC11_4 --> FCM
+@enduml

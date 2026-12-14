@@ -1,0 +1,54 @@
+# Environments & Secrets
+.env
+*.env.local
+firebase-credentials.json
+google-services.json
+local.properties
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Audio, Datasets & Heavy Model Weights (Never commit!)
+*.wav
+*.mp3
+*.flac
+*.pcm
+speechocean762/
+datasets/
+backend-server/models_weights/*.pkl
+backend-server/models_weights/*.bin
+backend-server/models_weights/*.pt
+backend-server/models_weights/*.pth
+backend-server/models_weights/*.onnx
+backend-server/models_weights/*.safetensors
+!backend-server/models_weights/.gitkeep
+
+# Android / Gradle / IntelliJ
+android-client/.gradle/
+android-client/build/
+android-client/app/build/
+android-client/.idea/
+android-client/*.iml
+android-client/.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Jupyter Notebooks checkpoints
+.ipynb_checkpoints/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log

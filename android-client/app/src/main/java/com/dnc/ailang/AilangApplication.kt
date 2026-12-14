@@ -1,0 +1,68 @@
+package com.dnc.ailang
+
+import android.app.Application
+import com.dnc.ailang.data.local.AilangDatabase
+import com.dnc.ailang.data.local.TokenStore
+import com.dnc.ailang.data.remote.ApiService
+import com.dnc.ailang.data.remote.AuthInterceptor
+import com.dnc.ailang.data.remote.SpeechWebSocketClient
+import com.dnc.ailang.data.repository.AssignmentRepositoryImpl
+import com.dnc.ailang.data.repository.AuthRepositoryImpl
+import com.dnc.ailang.data.repository.StudyRepositoryImpl
+import com.dnc.ailang.domain.repository.AssignmentRepository
+import com.dnc.ailang.domain.repository.AuthRepository
+import com.dnc.ailang.domain.repository.StudyRepository
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
+import java.util.concurrent.TimeUnit
+
+class AilangApplication : Application() {
+    lateinit var tokenStore: TokenStore
+        private set
+    lateinit var database: AilangDatabase
+        private set
+    lateinit var okHttpClient: OkHttpClient
+        private set
+    lateinit var apiService: ApiService
+        private set
+    lateinit var speechWebSocketClient: SpeechWebSocketClient
+        private set
+
+    lateinit var authRepository: AuthRepository
+        private set
+    lateinit var studyRepository: StudyRepository
+        private set
+    lateinit var assignmentRepository: AssignmentRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        tokenStore = TokenStore(this)
+        database = AilangDatabase.getInstance(this)
+
+        val logging = HttpLoggingInterceptor().apply {
+            level = HttpLoggingInterceptor.Level.BASIC
+        }
+        okHttpClient = OkHttpClient.Builder()
+            .addInterceptor(AuthInterceptor(tokenStore))
+            .addInterceptor(logging)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        apiService = Retrofit.Builder()
+            .baseUrl(BuildConfig.API_BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(ApiService::class.java)
+
+        speechWebSocketClient = SpeechWebSocketClient(okHttpClient, BuildConfig.WS_BASE_URL)
+
+        authRepository = AuthRepositoryImpl(apiService, tokenStore)
+        studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore)
+        assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore)
+    }
+}

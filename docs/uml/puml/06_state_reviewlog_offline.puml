@@ -1,0 +1,28 @@
+@startuml
+title Sơ đồ Trạng thái — Bản ghi ReviewLog & Submission cục bộ trên Room (Offline-First)
+skinparam shadowing false
+
+[*] --> Unsynced : Người học ôn thẻ (Rating 1..4)\nhoặc nộp bài nháp khi mất mạng
+
+state "Chưa đồng bộ\n(is_synced = false)" as Unsynced {
+  Unsynced : entry / lưu vào Room SQLite cục bộ
+}
+
+Unsynced --> Syncing : WorkManager phát hiện\nNetworkType.CONNECTED
+
+state "Đang đồng bộ" as Syncing {
+  Syncing : do / gửi POST /api/v1/sync/batch\n(kèm review_logs & submissions nháp)
+}
+
+state SyncResult <<choice>>
+Syncing --> SyncResult : nhận phản hồi từ Server
+
+SyncResult --> Unsynced : [lỗi mạng / HTTP != 200]\n/ trả về Result.retry() (exponential backoff)
+SyncResult --> Synced : [HTTP 200 OK]\n/ đánh dấu synced_log_ids & synced_submission_ids,\n  upsert UserMemoryState mới từ Server
+
+state "Đã đồng bộ\n(is_synced = true)" as Synced {
+  Synced : entry / phát StateFlow cập nhật giao diện
+}
+
+Synced --> [*]
+@enduml

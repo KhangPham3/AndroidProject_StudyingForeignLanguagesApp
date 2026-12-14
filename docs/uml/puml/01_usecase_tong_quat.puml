@@ -1,0 +1,79 @@
+@startuml
+title Sơ đồ Use Case tổng quát — Hệ thống Học Ngoại ngữ Cá nhân hóa Tích hợp AI
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle stickman
+
+' --- Tác nhân bên trái (Primary & System Trigger Actors) ---
+actor "<i>Người dùng chung</i>" as CommonUser <<abstract>>
+actor "Người học" as Learner
+actor "Giảng viên" as Lecturer
+actor "Quản trị viên" as Admin
+actor "Bộ định thời hệ thống\n(WorkManager / Server Scheduler)" as Scheduler
+
+' Kế thừa theo cây vai trò UML
+Learner -|> CommonUser
+Lecturer -|> CommonUser
+Admin -|> Lecturer
+
+' --- Biên hệ thống (có tiền tố uc chuẩn UML 2.5) ---
+rectangle "uc Hệ thống Học Ngoại ngữ Cá nhân hóa Tích hợp AI" {
+  usecase "Đăng nhập hệ thống" as UC01
+  usecase "Đăng ký tài khoản" as UC02
+  usecase "Cập nhật hồ sơ & Đăng xuất" as UC03
+  usecase "Kiểm tra trình độ đầu vào" as UC04
+  usecase "Học theo lộ trình cá nhân hóa\n(FSRS v6)" as UC05
+  usecase UC06 as "Luyện tập & Kiểm tra 4 kỹ năng
+  --
+  extension points
+  Mất kết nối mạng"
+  usecase "Lưu cục bộ & Học ngoại tuyến" as UC07
+  usecase "Đồng bộ dữ liệu nền hai chiều" as UC08
+  usecase "Xem kết quả phân tích AI\n& Điểm phê duyệt" as UC09
+  usecase "Quản lý ngân hàng học liệu\n& Bài tập 4 kỹ năng" as UC10
+  usecase "Chấm điểm song song cùng AI\n& Phê duyệt bài làm" as UC11
+  usecase "Xem thống kê độ đồng thuận\nAI - Giảng viên" as UC12
+  usecase "Quản lý tài khoản & Phân quyền" as UC13
+  usecase "Gửi thông báo nhắc lịch ôn tập" as UC14
+}
+
+' --- Tác nhân phụ bên phải (Secondary Passive Actors) ---
+actor "Hệ thống Dịch vụ AI\n(FSRS / Speech / NLP)" as AIService
+actor "Dịch vụ Thông báo đẩy\n(FCM)" as FCM
+
+' --- Quan hệ Kết hợp (Primary Actor dùng nét liền không mũi tên) ---
+CommonUser -- UC01
+CommonUser -- UC03
+
+Learner -- UC02
+Learner -- UC04
+Learner -- UC05
+Learner -- UC06
+Learner -- UC09
+
+Lecturer -- UC10
+Lecturer -- UC11
+Lecturer -- UC12
+
+Admin -- UC13
+
+' --- Quan hệ Tác nhân định thời chủ động (Actor --> Use Case) ---
+Scheduler --> UC08
+Scheduler --> UC14
+
+' --- Quan hệ Mở rộng <<extend>> kèm Note trên đường nối ---
+UC07 .> UC06 : <<extend>>
+note on link
+  Điều kiện: thiết bị mất kết nối Internet
+  (Điểm mở rộng: Mất kết nối mạng)
+end note
+
+' --- Quan hệ Tác nhân phụ bị động (Use Case --> Secondary Actor) ---
+UC04 --> AIService
+UC05 --> AIService
+UC06 --> AIService
+UC08 --> AIService
+UC11 --> FCM
+UC14 --> FCM
+@enduml

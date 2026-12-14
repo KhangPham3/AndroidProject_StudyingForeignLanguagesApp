@@ -1,0 +1,30 @@
+@startwbs
+title Sơ đồ Phân cấp Chức năng (BFD) — Hệ thống Học Ngoại ngữ Cá nhân hóa Tích hợp AI
+skinparam shadowing false
+
+* Quản lý Hệ thống Học Ngoại ngữ Cá nhân hóa Tích hợp AI
+** 1.0 Quản lý Tài khoản & Xác thực
+*** 1.1 Đăng ký tài khoản người học
+*** 1.2 Đăng nhập & Cấp phát JWT
+*** 1.3 Cập nhật FCM Token thiết bị
+*** 1.4 Quản lý tài khoản & Phân quyền (Admin)
+** 2.0 Quản lý Lộ trình Học Cá nhân hóa (FSRS v6)
+*** 2.1 Tạo danh sách thẻ ôn tập đến hạn
+*** 2.2 Ghi nhận lượt ôn tập & Tính toán DSR
+*** 2.3 Tối ưu lịch ôn tập theo 21 trọng số FSRS
+** 3.0 Luyện tập 4 Kỹ năng & Chẩn đoán AI
+*** 3.1 Chẩn đoán phát âm thời gian thực theo âm vị IPA
+*** 3.2 Tiếp nhận bài nộp Nghe - Đọc - Viết
+*** 3.3 Chấm điểm tự động NLP bất đồng bộ (Celery)
+*** 3.4 Tra cứu kết quả AI & Điểm chính thức
+** 4.0 Đồng bộ Dữ liệu Ngoại tuyến (Offline-First)
+*** 4.1 Lưu trữ cục bộ thẻ học & hàng đợi Room
+*** 4.2 Đồng bộ lô hai chiều idempotent (/sync/batch)
+** 5.0 Quản lý Học liệu & Chấm điểm Song song
+*** 5.1 Quản lý ngân hàng học liệu & bài tập 4 kỹ năng (CRUD)
+*** 5.2 Duyệt hàng đợi chấm song song (AI_PROCESSED)
+*** 5.3 Phê duyệt điểm cuối & Gửi thông báo FCM
+** 6.0 Thống kê & Đánh giá Độ đồng thuận AI
+*** 6.1 Tính sai số tuyệt đối trung bình (MAE) & độ lệch
+*** 6.2 Thống kê tỷ lệ đồng thuận AI - Giảng viên
+@endwbs

@@ -1,0 +1,58 @@
+@startuml
+title Sơ đồ Triển khai — Hạ tầng vật lý hệ thống (Khớp docker-compose.yml)
+skinparam shadowing false
+
+node "<<device>>\nLecturer / Admin PC" as AdminPC {
+  artifact "Web Browser" as Browser
+}
+
+node "<<device>>\nAndroid Mobile Device" as MobileDevice {
+  node "<<executionEnvironment>>\nAndroid OS (API >= 26)" as AndroidOS {
+    artifact "AiLangApp.apk\n(Jetpack Compose + WorkManager)" as APK
+    artifact "ailang_local.db\n(Room SQLite)" as LocalDB
+  }
+}
+
+node "<<device>>\nBackend & AI Server" as ServerHost {
+  node "<<executionEnvironment>>\nDocker Engine (docker-compose)" as Docker {
+    node "<<executionEnvironment>>\nStreamlit Container (:8501)" as StreamlitNode {
+      artifact "admin-portal/app.py" as AdminArt
+    }
+
+    node "<<executionEnvironment>>\nFastAPI / Uvicorn Container (:8000)" as BackendNode {
+      artifact "backend-server (FastAPI ASGI)" as FastAPIArt
+      artifact "Speech AI & gop_lightgbm_model.pkl" as SpeechModelArt
+    }
+
+    node "<<executionEnvironment>>\nCelery Worker Container" as CeleryNode {
+      artifact "app.workers.tasks (NLP Models)" as CeleryArt
+    }
+
+    node "<<executionEnvironment>>\nRedis 7 Container (:6379)" as RedisNode {
+      artifact "Broker (DB 0) & Result (DB 1)" as RedisArt
+    }
+
+    node "<<executionEnvironment>>\nPostgreSQL 16 Container (:5432)" as PGNode {
+      artifact "ailang_db (init_database.sql)" as PGArt
+    }
+  }
+}
+
+node "<<device>>\nGoogle Cloud" as GCloud {
+  node "<<executionEnvironment>>\nFirebase Cloud Messaging" as FCMNode
+}
+
+' Giao thức truyền thông chuẩn xác theo docker-compose.yml
+Browser -- StreamlitNode : HTTPS / HTTP (:8501)
+StreamlitNode -- BackendNode : HTTP REST / JSON + JWT (:8000)
+
+MobileDevice -- BackendNode : HTTPS REST (:8000) &\nWSS /ws/v1/speech (PCM 16kHz, 30ms)
+
+BackendNode -- PGNode : TCP/IP :5432 (asyncpg)
+CeleryNode -- PGNode : TCP/IP :5432 (psycopg sync)
+BackendNode -- RedisNode : TCP :6379 (Task Publish)
+CeleryNode -- RedisNode : TCP :6379 (Task Consume)
+
+BackendNode -- FCMNode : HTTPS API (Send Push)
+FCMNode -- MobileDevice : Push Notification
+@enduml

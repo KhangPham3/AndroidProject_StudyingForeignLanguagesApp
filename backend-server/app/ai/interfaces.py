@@ -1,0 +1,99 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
+
+from app.models.enums import SkillType
+
+
+@dataclass
+class PhonemeResult:
+    word: str
+    expected: str
+    actual: str
+    gop: float
+    start_ts: float
+    end_ts: float
+    color: Literal["GREEN", "YELLOW", "RED"]
+    is_error: bool
+
+
+@dataclass
+class SpeechAssessmentResult:
+    transcript: str
+    accuracy: float
+    fluency: float
+    completeness: float
+    prosody: float
+    overall: float
+    phonemes: list[PhonemeResult] = field(default_factory=list)
+
+
+@dataclass
+class NLPGradingResult:
+    score: float
+    feedback: dict[str, Any]
+
+
+@dataclass
+class FSRSUpdateResult:
+    difficulty: float
+    stability: float
+    retrievability: float
+    due_date: datetime
+    elapsed_days: float
+    weights: list[float]
+
+
+class ISpeechAssessor(ABC):
+    """Interface for real-time PCM 16-bit 16kHz Mono speech assessment."""
+
+    @abstractmethod
+    def load(self) -> None:
+        """Load models into memory once during application startup."""
+
+    @abstractmethod
+    def process_chunk(self, pcm_chunk: bytes, expected_text: str) -> str | None:
+        """Process a 30ms PCM chunk (960 bytes) and return partial transcript if available."""
+
+    @abstractmethod
+    def assess_utterance(
+        self,
+        pcm_audio: bytes,
+        expected_text: str,
+        ipa_transcription: str,
+    ) -> SpeechAssessmentResult:
+        """Run full VAD + ASR + CTC/GOP + LightGBM assessment on complete PCM utterance."""
+
+
+class INLPGrader(ABC):
+    """Interface for automated grading of Listening, Reading, Writing, and Speaking."""
+
+    @abstractmethod
+    def load(self) -> None:
+        """Load NLP models once during startup."""
+
+    @abstractmethod
+    def grade(
+        self,
+        skill_type: SkillType,
+        student_answer: str,
+        reference_answers: dict[str, Any],
+    ) -> NLPGradingResult:
+        """Grade a student submission and return score (0..100) + structured feedback."""
+
+
+class IFSRSScheduler(ABC):
+    """Interface for FSRS v6 DSR spaced repetition scheduling."""
+
+    @abstractmethod
+    def review(
+        self,
+        difficulty: float,
+        stability: float,
+        last_review_at: datetime | None,
+        reviewed_at: datetime,
+        rating: int,
+        weights: list[float] | None = None,
+    ) -> FSRSUpdateResult:
+        """Compute updated DSR memory state and next due_date."""

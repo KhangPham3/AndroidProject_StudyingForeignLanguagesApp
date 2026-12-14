@@ -1,0 +1,212 @@
+@startuml
+title Sơ đồ Lớp (Mức thiết kế) — 8 lớp thực thể, 3 kiểu liệt kê & các lớp dịch vụ điều khiển
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 70
+skinparam ranksep 75
+
+' ==================== ENUMERATIONS ====================
+enum UserRole <<enumeration>> {
+  LEARNER
+  LECTURER
+  ADMIN
+}
+
+enum SkillType <<enumeration>> {
+  SPEAKING
+  LISTENING
+  READING
+  WRITING
+}
+
+enum SubmissionStatus <<enumeration>> {
+  SUBMITTED
+  AI_PROCESSED
+  ADMIN_APPROVED
+}
+
+' ==================== ENTITIES (8 Core Tables) ====================
+class User <<entity>> {
+  - userId: UUID {id}
+  - email: String {unique}
+  - passwordHash: String
+  - fullName: String
+  - role: UserRole
+  - currentLevel: String
+  - fcmToken: String [0..1]
+  - isActive: Boolean
+  - createdAt: DateTime
+  --
+  + updateFcmToken(token: String): void
+  + isLecturerOrAdmin(): Boolean
+}
+note right of User
+  Ánh xạ kế thừa UML (Quy tắc #5c):
+  Gộp CommonUser/Learner/Lecturer/Admin
+  vào 1 bảng với cột phân loại role: UserRole
+end note
+
+class LearningItem <<entity>> {
+  - itemId: UUID {id}
+  - contentText: String
+  - ipaTranscription: String
+  - sampleAudioUrl: String [0..1]
+  - difficultyLevel: String
+  - topicTag: String
+  - createdAt: DateTime
+  --
+  + findById(itemId: UUID): LearningItem
+}
+
+class UserMemoryState <<entity>> {
+  - stateId: UUID {id}
+  - difficulty: Float
+  - stability: Float
+  - retrievability: Float
+  - dueDate: DateTime
+  - fsrsWeights: JSONB
+  - updatedAt: DateTime
+  --
+  + computeRetrievability(elapsedDays: Float): Float
+  + updateDsrState(d: Float, s: Float, r: Float, due: DateTime): void
+}
+
+class ReviewLog <<entity>> {
+  - logId: UUID {id}
+  - rating: Int {1..4}
+  - elapsedDays: Float
+  - reviewedAt: DateTime
+}
+
+class Assignment <<entity>> {
+  - assignmentId: UUID {id}
+  - skillType: SkillType
+  - title: String
+  - contentPrompt: Text
+  - mediaUrl: String [0..1]
+  - referenceAnswers: JSONB
+  - createdAt: DateTime
+}
+
+class Submission <<entity>> {
+  - submissionId: UUID {id}
+  - studentAnswer: Text
+  - aiScore: Float [0..1]
+  - aiFeedback: JSONB
+  - lecturerScore: Float [0..1]
+  - lecturerFeedback: Text [0..1]
+  - finalScore: Float [0..1]
+  - status: SubmissionStatus
+  - interRaterAgreement: Float [0..1]
+  - submittedAt: DateTime
+  - approvedAt: DateTime [0..1]
+  --
+  + createSubmission(userId: UUID, assignmentId: UUID, answer: Text, submissionId: UUID [0..1]): Submission
+  + findById(submissionId: UUID): Submission
+  + findByUser(userId: UUID): List
+  + findByStatus(status: SubmissionStatus): List
+  + updateAiResult(score: Float, feedback: JSONB): void
+  + approve(lecturerScore: Float, feedback: Text, reviewerId: UUID): void
+  + computeAgreement(): Float
+}
+
+class SpeechAssessment <<entity>> {
+  - assessmentId: UUID {id}
+  - accuracyScore: Float
+  - fluencyScore: Float
+  - completenessScore: Float
+  - prosodyScore: Float
+  - overallScore: Float
+  - createdAt: DateTime
+  --
+  + saveAssessment(scores: Dict, diagnostics: List): SpeechAssessment
+}
+
+class PhonemeDiagnostic <<entity>> {
+  - diagnosticId: UUID {id}
+  - wordText: String
+  - expectedPhoneme: String
+  - actualPhoneme: String
+  - gopScore: Float
+  - startTs: Float
+  - endTs: Float
+  - isError: Boolean
+  --
+  + getColorCode(): String
+}
+
+' ==================== CONTROL SERVICES ====================
+class AuthService <<control>> {
+  + register(email: String, password: String, fullName: String): User
+  + login(email: String, password: String): String
+  + verifyJwtToken(token: String): UUID
+}
+
+class FSRSSchedulerService <<control>> {
+  + getDailyPlan(userId: UUID): List
+  + recordReview(userId: UUID, itemId: UUID, rating: Int, reviewedAt: DateTime, logId: UUID [0..1]): UserMemoryState
+  + calculateRetrievability(elapsedDays: Float, stability: Float): Float
+}
+
+class SyncService <<control>> {
+  + processBatchSync(userId: UUID, logs: List, submissions: List): Dict
+}
+
+class SpeechAssessmentService <<control>> {
+  + detectVoiceActivity(pcmChunk: Bytes): Boolean
+  + processChunk(pcmChunk: Bytes, expectedText: String): String
+  + assessUtterance(pcmAudio: Bytes, expectedText: String, expectedIpa: String): SpeechAssessment
+}
+
+class NLPGradingService <<control>> {
+  + checkGrammarSpelling(text: String): List
+  + scoreFuzzyMatch(answer: String, ref: String): Float
+  + scoreSemanticSimilarity(answer: String, ref: String): Float
+  + scoreEssayDeberta(essay: Text, prompt: Text): Float
+  + gradeSubmission(skillType: SkillType, answer: Text, refAnswers: JSONB): Dict
+}
+
+class CoGradingService <<control>> {
+  + listQueue(status: SubmissionStatus): List
+  + approveSubmission(submissionId: UUID, reviewer: User, score: Float, feedback: Text): Submission
+  + computeAgreementAnalytics(): Dict
+}
+
+class FCMService <<control>> {
+  + sendGradeApprovedNotification(fcmToken: String, title: String, finalScore: Float): Boolean
+}
+
+' ==================== ENTITY RELATIONSHIPS ====================
+User "1" -- "0..*" UserMemoryState : sở hữu >
+LearningItem "1" -- "0..*" UserMemoryState : được theo dõi >
+UserMemoryState "1" *-- "0..*" ReviewLog : gồm >
+User "1" -- "0..*" ReviewLog : thực hiện >
+
+User "1" -- "0..*" Assignment : tạo (created_by) >
+User "1" -- "0..*" Submission : nộp (user_id) >
+User "0..1" -- "0..*" Submission : phê duyệt (reviewed_by) >
+Assignment "1" -- "0..*" Submission : có >
+
+Submission "0..1" -- "0..1" SpeechAssessment : liên kết >
+User "1" -- "0..*" SpeechAssessment : được đánh giá >
+LearningItem "0..1" -- "0..*" SpeechAssessment : thuộc >
+SpeechAssessment "1" *-- "0..*" PhonemeDiagnostic : gồm >
+
+' ==================== ENUM DEPENDENCIES ====================
+User ..> UserRole
+Assignment ..> SkillType
+Submission ..> SubmissionStatus
+
+' ==================== SERVICE DEPENDENCIES ====================
+AuthService ..> User : <<use>>
+FSRSSchedulerService ..> UserMemoryState : <<use>>
+FSRSSchedulerService ..> ReviewLog : <<use>>
+SyncService ..> FSRSSchedulerService : <<use>>
+SyncService ..> Submission : <<use>>
+SpeechAssessmentService ..> SpeechAssessment : <<use>>
+SpeechAssessmentService ..> PhonemeDiagnostic : <<use>>
+NLPGradingService ..> Submission : <<use>>
+CoGradingService ..> Submission : <<use>>
+CoGradingService ..> FCMService : <<use>>
+@enduml

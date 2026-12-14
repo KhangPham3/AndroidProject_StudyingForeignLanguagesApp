@@ -1,0 +1,80 @@
+@startuml
+mainframe interaction Học ngoại tuyến & Đồng bộ hai chiều FSRS v6
+title Sơ đồ Tuần tự 3 — Học ngoại tuyến & Đồng bộ hai chiều FSRS v6 (UC07 + UC08)
+autonumber
+skinparam shadowing false
+
+actor "nguoiHoc: User" as Learner
+boundary ":GUIOnTap" as UI
+database ":AilangDatabase" as RoomDB
+control ":SyncWorker" as Worker
+control ":SyncService" as SyncSvc
+control ":FSRSSchedulerService" as FSRSSvc
+entity ":UserMemoryState" as MemEntity
+entity ":Submission" as SubEntity
+
+== Giai đoạn Offline (Lưu cục bộ vào Room SQLite) ==
+
+Learner -> UI : moPhienOnTap()
+activate UI
+UI -> RoomDB : getDueCards()
+activate RoomDB
+RoomDB -->> UI : learningItems[], memoryStates[]
+deactivate RoomDB
+UI -->> Learner : hienThiTheOnTap()
+
+Learner -> UI : danhGiaThe(itemId, rating)
+UI -> RoomDB : insertReviewLog(logId, itemId, rating, isSynced = false)
+activate RoomDB
+RoomDB -->> UI : OK
+deactivate RoomDB
+deactivate UI
+
+== Giai đoạn Online (Đồng bộ idempotent qua WorkManager) ==
+
+[-> Worker : onNetworkConnected(NetworkType.CONNECTED)
+activate Worker
+
+Worker -> RoomDB : getUnsyncedReviewLogs() & getUnsyncedSubmissions()
+activate RoomDB
+RoomDB -->> Worker : unsyncedLogs[], unsyncedSubmissions[]
+deactivate RoomDB
+
+opt unsyncedLogs hoặc unsyncedSubmissions không rỗng
+  Worker -> SyncSvc : processBatchSync(userId, unsyncedLogs, unsyncedSubmissions)
+  activate SyncSvc
+
+  loop với mỗi ReviewLog (sắp theo reviewed_at)
+    alt logId đã tồn tại trên Server
+      SyncSvc -> SyncSvc : skipIdempotent(logId)
+    else logId mới
+      SyncSvc -> FSRSSvc : recordReview(userId, itemId, rating, reviewedAt, logId)
+      activate FSRSSvc
+      FSRSSvc -> MemEntity : updateDsrState(d, s, r, dueDate)
+      activate MemEntity
+      MemEntity -->> FSRSSvc : updatedState
+      deactivate MemEntity
+      FSRSSvc -->> SyncSvc : updatedState
+      deactivate FSRSSvc
+    end
+  end
+
+  loop với mỗi Submission nháp
+    alt submissionId chưa tồn tại
+      SyncSvc -> SubEntity : createSubmission(userId, assignmentId, studentAnswer, submissionId)
+      activate SubEntity
+      SubEntity -->> SyncSvc : OK
+      deactivate SubEntity
+    end
+  end
+
+  SyncSvc -->> Worker : HTTP 200 OK (syncedLogIds, syncedSubmissionIds, updatedStates[])
+  deactivate SyncSvc
+
+  Worker -> RoomDB : markSynced() & upsertMemoryStates(updatedStates[])
+  activate RoomDB
+  RoomDB ->> UI : emitStateFlow(updatedStates[])
+  deactivate RoomDB
+end
+deactivate Worker
+@enduml

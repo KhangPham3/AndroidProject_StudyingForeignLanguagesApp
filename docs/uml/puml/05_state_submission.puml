@@ -1,0 +1,32 @@
+@startuml
+title Sơ đồ Trạng thái — Vòng đời đối tượng Submission (Bài nộp)
+skinparam shadowing false
+
+[*] --> SUBMITTED : Người học nhấn Nộp bài\n(POST /api/v1/submissions)
+
+state "Đã nộp\n(SUBMITTED)" as SUBMITTED {
+  SUBMITTED : entry / lưu bài nộp, đẩy task grade_submission_task vào Redis/Celery
+}
+
+SUBMITTED --> SUBMITTED : Worker lỗi tạm thời [retry_count < max_retries]\n/ Celery tự động retry (tối đa 2 lần)
+note left of SUBMITTED
+  Nhánh ngoại lệ [retry_count >= max_retries]:
+  Sau tối đa 2 lần retry vẫn lỗi, giữ nguyên trạng thái
+  SUBMITTED và ghi log lỗi để Giảng viên chấm thủ công.
+end note
+
+SUBMITTED --> AI_PROCESSED : NLP Pipeline chấm xong\n/ cập nhật ai_score, ai_feedback
+
+state "AI đã chấm\n(AI_PROCESSED)" as AI_PROCESSED {
+  AI_PROCESSED : entry / lưu ai_score & ai_feedback (JSONB)
+  AI_PROCESSED : do / chờ Giảng viên/Admin thẩm định trên Streamlit
+}
+
+AI_PROCESSED --> ADMIN_APPROVED : Giảng viên/Admin nhấn Phê duyệt\n[đã nhập lecturer_score hợp lệ]\n/ gán final_score = lecturer_score,\n  tính inter_rater_agreement = |ai_score - lecturer_score|,\n  gửi FCM Notification
+
+state "Đã phê duyệt\n(ADMIN_APPROVED)" as ADMIN_APPROVED {
+  ADMIN_APPROVED : entry / công bố final_score & approved_at
+}
+
+ADMIN_APPROVED --> [*]
+@enduml

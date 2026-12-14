@@ -1,0 +1,26 @@
+@startuml
+allowmixing
+title Sơ đồ Giao tiếp — Phê duyệt bài làm (UC11)
+skinparam shadowing false
+skinparam objectBorderColor #7A1C1C
+skinparam objectBackgroundColor #FEFECE
+skinparam actorStyle stickman
+
+frame "interaction Phê duyệt bài làm" {
+  actor "giangVien: User" as Lecturer
+  object ":GUIChamSongSong" as AdminUI
+  object ":AdminSubmissionAPI" as AdminAPI
+  object ":CoGradingService" as CoGradeSvc
+  object ":Submission" as SubEntity
+  object ":FCMService" as FCMSvc
+  object ":GUIKetQua" as LearnerUI
+
+  Lecturer -right- AdminUI : "1: nhapDiem(lecturerScore, feedback) →\n2: nhanPheDuyet() →"
+  AdminUI -right- AdminAPI : "3: PUT /api/v1/admin/submissions/{id}/approve →"
+  AdminAPI -down- CoGradeSvc : "4: approveSubmission(id, reviewer, score, feedback) ↓"
+
+  CoGradeSvc -left- SubEntity : "← 4.1: findById(id)\n← 4.2: approve(score, feedback, reviewerId)\n← 4.3: computeAgreement()"
+  CoGradeSvc -down- FCMSvc : "4.4: sendGradeApprovedNotification(fcmToken, title, finalScore) ↓"
+  FCMSvc -left- LearnerUI : "← 4.4.1: pushNotification(title, finalScore)"
+}
+@enduml
