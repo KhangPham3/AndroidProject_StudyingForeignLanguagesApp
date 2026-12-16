@@ -74,6 +74,8 @@ class StudyRepositoryImpl(
         }
     }
 
+    override fun observePendingReviewCount(): Flow<Int> = learningDao.observePendingReviewCount()
+
     override suspend fun refreshDailyPlan(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val resp = apiService.getDailyPlan()
@@ -118,10 +120,12 @@ class StudyRepositoryImpl(
                 val userId = tokenStore.getUserId() ?: "offline-user"
                 val nowIso = Instant.now().toString()
                 val logId = UUID.randomUUID().toString()
+                val existingState = learningDao.getMemoryStateByItem(userId, itemId)
 
                 // 1. Always save locally first (Offline-First)
                 val localLog = ReviewLogEntity(
                     logId = logId,
+                    stateId = existingState?.stateId,
                     userId = userId,
                     itemId = itemId,
                     rating = rating.value,

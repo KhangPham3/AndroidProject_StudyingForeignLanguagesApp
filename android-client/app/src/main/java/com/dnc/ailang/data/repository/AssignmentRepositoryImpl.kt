@@ -65,6 +65,7 @@ class AssignmentRepositoryImpl(
                     aiFeedbackJson = it.aiFeedbackJson,
                     lecturerScore = it.lecturerScore,
                     lecturerFeedback = it.lecturerFeedback,
+                    reviewedBy = it.reviewedBy,
                     finalScore = it.finalScore,
                     status = SubmissionStatus.valueOf(it.status),
                     interRaterAgreement = it.interRaterAgreement,
@@ -74,6 +75,8 @@ class AssignmentRepositoryImpl(
             }
         }
     }
+
+    override fun observePendingSubmissionCount(): Flow<Int> = assignmentDao.observePendingSubmissionCount()
 
     override suspend fun refreshAssignments(skillType: SkillType?): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -115,6 +118,7 @@ class AssignmentRepositoryImpl(
                         aiFeedbackJson = it.aiFeedback?.toString() ?: "{}",
                         lecturerScore = it.lecturerScore,
                         lecturerFeedback = it.lecturerFeedback,
+                        reviewedBy = it.reviewedBy,
                         finalScore = it.finalScore,
                         status = it.status,
                         interRaterAgreement = it.interRaterAgreement,
@@ -156,6 +160,7 @@ class AssignmentRepositoryImpl(
                 aiFeedbackJson = "{}",
                 lecturerScore = null,
                 lecturerFeedback = null,
+                reviewedBy = null,
                 finalScore = null,
                 status = SubmissionStatus.SUBMITTED.name,
                 interRaterAgreement = null,

@@ -1,35 +1,61 @@
 package com.dnc.ailang.presentation.study
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.dnc.ailang.domain.model.PhonemeColor
+import androidx.compose.ui.unit.sp
 import com.dnc.ailang.domain.model.ReviewRating
+import com.dnc.ailang.presentation.components.AnimatedScoreRing
+import com.dnc.ailang.presentation.components.BouncyPillButton
+import com.dnc.ailang.presentation.components.FluidWaveform
+import com.dnc.ailang.presentation.components.InteractivePhonemeRow
+import com.dnc.ailang.presentation.components.PulsingMicButton
+import com.dnc.ailang.presentation.components.SoftCard
+import com.dnc.ailang.presentation.components.SoftPill
+import com.dnc.ailang.presentation.theme.AilangPalette
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DailyStudyScreen(
     viewModel: StudyViewModel,
@@ -37,134 +63,372 @@ fun DailyStudyScreen(
     hasAudioPermission: () -> Boolean,
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    DailyStudyContent(
+        uiState = uiState,
+        onRefresh = viewModel::refresh,
+        onPlaySample = { slow ->
+            if (uiState.isPlayingTts) viewModel.stopSampleAudio() else viewModel.playSampleAudio(slow)
+        },
+        onStartOrStopSpeech = {
+            if (uiState.isRecordingSpeech) {
+                viewModel.stopSpeechPractice()
+            } else if (hasAudioPermission()) {
+                viewModel.startSpeechPractice()
+            } else {
+                onRequestAudioPermission()
+            }
+        },
+        onRateCard = viewModel::rateCurrentCard,
+    )
+}
+
+@Composable
+fun DailyStudyContent(
+    uiState: StudyUiState,
+    onRefresh: () -> Unit,
+    onPlaySample: (slow: Boolean) -> Unit,
+    onStartOrStopSpeech: () -> Unit,
+    onRateCard: (ReviewRating) -> Unit,
+) {
     val currentCard = uiState.cards.getOrNull(uiState.currentIndex)
+    val totalCards = uiState.cards.size
+    val reviewedStates = uiState.cards.mapNotNull { it.memoryState }
+    val reviewedCount = reviewedStates.size
+    val avgStability = if (reviewedStates.isNotEmpty()) reviewedStates.map { it.stability }.average() else 0.0
+    val cardProgress by animateFloatAsState(
+        targetValue = if (totalCards > 0) (uiState.currentIndex + 1).toFloat() / totalCards else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "study_progress",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(AilangPalette.PearlCanvas)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
+        // Minimal top progress bar + sync icon
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Ôn tập FSRS v6 (${uiState.cards.size} thẻ)", style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(onClick = { viewModel.refresh() }) {
-                Text("Đồng bộ")
+            Text(
+                text = if (totalCards > 0) "${uiState.currentIndex + 1} / $totalCards" else "0 / 0",
+                style = MaterialTheme.typography.labelMedium,
+                color = AilangPalette.Cobalt,
+                fontWeight = FontWeight.Bold,
+            )
+            LinearProgressIndicator(
+                progress = { cardProgress },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = AilangPalette.Cobalt,
+                trackColor = AilangPalette.SoftMist,
+            )
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(AilangPalette.PureWhite),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Sync,
+                    contentDescription = "Đồng bộ",
+                    tint = AilangPalette.MutedSlate,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        if (uiState.isRefreshing) {
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = AilangPalette.SkyBlue,
+                trackColor = AilangPalette.SoftMist,
+            )
+        }
+
+        if (totalCards > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            SoftPill(
+                text = "Đã học $reviewedCount / $totalCards thẻ • Ổn định TB ${"%.1f".format(avgStability)} ngày",
+                backgroundColor = AilangPalette.SoftMist,
+                textColor = AilangPalette.MutedSlate,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (currentCard == null) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Bạn đã hoàn thành các thẻ đến hạn hôm nay!", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Nhấn Đồng bộ khi có mạng để tải thẻ mới từ máy chủ.")
-                }
+            SoftCard {
+                Text(
+                    text = "Đã hoàn thành hôm nay",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AilangPalette.SlateInk,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Chạm biểu tượng đồng bộ phía trên để tải thẻ mới.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AilangPalette.MutedSlate,
+                )
             }
-        } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+            return@Column
+        }
+
+        // Hero Flashcard
+        AnimatedContent(
+            targetState = currentCard.item.itemId,
+            transitionSpec = {
+                (slideInHorizontally(tween(240)) { it / 6 } + fadeIn(tween(240)))
+                    .togetherWith(slideOutHorizontally(tween(200)) { -it / 6 } + fadeOut(tween(180)))
+            },
+            label = "flashcard_transition",
+        ) { _ ->
+            SoftCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SoftPill(
+                            text = currentCard.item.difficultyLevel,
+                            backgroundColor = AilangPalette.SoftCobaltBg,
+                            textColor = AilangPalette.Cobalt,
+                        )
+                        SoftPill(
+                            text = currentCard.item.topicTag,
+                            backgroundColor = AilangPalette.SoftMist,
+                            textColor = AilangPalette.MutedSlate,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = { onPlaySample(false) },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(AilangPalette.SoftCobaltBg),
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPlayingTts) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = "Nghe mẫu",
+                                tint = AilangPalette.Cobalt,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onPlaySample(true) },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(AilangPalette.SoftMist),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SlowMotionVideo,
+                                contentDescription = "Nghe chậm 0.75x",
+                                tint = AilangPalette.MutedSlate,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = currentCard.item.contentText,
+                    fontSize = 23.sp,
+                    lineHeight = 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AilangPalette.SlateInk,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = currentCard.item.ipaTranscription,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontFamily = FontFamily.Monospace,
+                    color = AilangPalette.SkyInk,
+                )
+
+                currentCard.memoryState?.let { ms ->
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "${currentCard.item.difficultyLevel} • ${currentCard.item.topicTag}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = "S %.1fd  •  D %.1f  •  R %.0f%%".format(
+                            ms.stability,
+                            ms.difficulty,
+                            ms.retrievability * 100.0,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AilangPalette.MutedSlate,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(currentCard.item.contentText, style = MaterialTheme.typography.headlineSmall)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(currentCard.item.ipaTranscription, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
 
-                    currentCard.memoryState?.let { ms ->
-                        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Interactive Speaking Zone
+        SoftCard {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PulsingMicButton(
+                    isRecording = uiState.isRecordingSpeech,
+                    isWaiting = uiState.isWaitingResult,
+                    amplitude = uiState.recordingAmplitude,
+                    onClick = onStartOrStopSpeech,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FluidWaveform(
+                    amplitude = uiState.recordingAmplitude,
+                    isActive = uiState.isRecordingSpeech,
+                    barColor = if (uiState.isRecordingSpeech) AilangPalette.Coral else AilangPalette.Cobalt,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = when {
+                        uiState.isRecordingSpeech -> "Đang ghi âm... Chạm để chấm"
+                        uiState.isWaitingResult -> "Đang phân tích phát âm..."
+                        else -> "Chạm để luyện phát âm"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (uiState.isRecordingSpeech) AilangPalette.CoralInk else AilangPalette.MutedSlate,
+                )
+
+                AnimatedVisibility(visible = uiState.partialTranscript.isNotBlank()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Stability: %.2f ngày | Difficulty: %.2f".format(ms.stability, ms.difficulty),
+                            text = "\"${uiState.partialTranscript}\"",
                             style = MaterialTheme.typography.bodySmall,
+                            color = AilangPalette.SkyInk,
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Real-time Speaking Assessment Section
-            Button(
-                onClick = {
-                    if (uiState.isRecordingSpeech) {
-                        viewModel.stopSpeechPractice()
-                    } else if (hasAudioPermission()) {
-                        viewModel.startSpeechPractice()
-                    } else {
-                        onRequestAudioPermission()
-                    }
-                },
-                colors = if (uiState.isRecordingSpeech) {
-                    ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                } else {
-                    ButtonDefaults.buttonColors()
-                },
-                modifier = Modifier.fillMaxWidth(),
+            AnimatedVisibility(
+                visible = uiState.speechResult != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
             ) {
-                Text(if (uiState.isRecordingSpeech) "⏹ Dừng & Chấm điểm IPA" else "🎙 Luyện phát âm thời gian thực")
-            }
-
-            if (uiState.partialTranscript.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Đang nhận diện: ${uiState.partialTranscript}")
-            }
-
-            uiState.speechResult?.let { result ->
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Tổng điểm: ${result.scores.overall} (Acc ${result.scores.accuracy} | Flu ${result.scores.fluency})",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            result.phonemes.forEach { ph ->
-                                val chipColor = when (ph.color) {
-                                    PhonemeColor.GREEN -> Color(0xFFDCFCE7)
-                                    PhonemeColor.YELLOW -> Color(0xFFFEF3C7)
-                                    PhonemeColor.RED -> Color(0xFFFEE2E2)
+                uiState.speechResult?.let { result ->
+                    Column {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            AnimatedScoreRing(score = result.scores.overall)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    MetricChip("Chính xác", result.scores.accuracy, Modifier.weight(1f))
+                                    MetricChip("Trôi chảy", result.scores.fluency, Modifier.weight(1f))
                                 }
-                                AssistChip(
-                                    onClick = {},
-                                    label = { Text("${ph.word} /${ph.expected}/ → /${ph.actual}/") },
-                                    colors = AssistChipDefaults.assistChipColors(containerColor = chipColor),
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    MetricChip("Đầy đủ", result.scores.completeness, Modifier.weight(1f))
+                                    MetricChip("Ngữ điệu", result.scores.prosody, Modifier.weight(1f))
+                                }
                             }
+                        }
+
+                        if (result.phonemes.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Âm vị IPA (chạm để xem chi tiết)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AilangPalette.MutedSlate,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            InteractivePhonemeRow(phonemes = result.phonemes)
                         }
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Đánh giá ghi nhớ (FSRS v6):", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ReviewRating.entries.forEach { rating ->
-                    OutlinedButton(
-                        onClick = { viewModel.rateCurrentCard(rating) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(rating.label)
-                    }
+        // Compact 4 FSRS rating pills
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BouncyPillButton(
+                label = "Again",
+                backgroundColor = AilangPalette.CoralBg,
+                textColor = AilangPalette.CoralInk,
+                onClick = { onRateCard(ReviewRating.AGAIN) },
+                modifier = Modifier.weight(1f),
+            )
+            BouncyPillButton(
+                label = "Hard",
+                backgroundColor = AilangPalette.AmberBg,
+                textColor = AilangPalette.AmberInk,
+                onClick = { onRateCard(ReviewRating.HARD) },
+                modifier = Modifier.weight(1f),
+            )
+            BouncyPillButton(
+                label = "Good",
+                backgroundColor = AilangPalette.SoftCobaltBg,
+                textColor = AilangPalette.Cobalt,
+                onClick = { onRateCard(ReviewRating.GOOD) },
+                modifier = Modifier.weight(1f),
+            )
+            BouncyPillButton(
+                label = "Easy",
+                backgroundColor = AilangPalette.MintBg,
+                textColor = AilangPalette.MintInk,
+                onClick = { onRateCard(ReviewRating.EASY) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        AnimatedVisibility(visible = !uiState.statusMessage.isNullOrBlank()) {
+            uiState.statusMessage?.let { msg ->
+                Column {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AilangPalette.MintInk,
+                    )
                 }
             }
         }
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
 
-        uiState.statusMessage?.let { msg ->
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-        }
+@Composable
+private fun MetricChip(label: String, value: Double, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(AilangPalette.PearlCanvas)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = AilangPalette.MutedSlate)
+        Text(
+            text = "%.0f".format(value),
+            style = MaterialTheme.typography.titleSmall,
+            color = AilangPalette.SlateInk,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }

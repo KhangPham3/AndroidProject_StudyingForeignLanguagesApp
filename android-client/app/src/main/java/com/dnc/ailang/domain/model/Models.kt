@@ -54,6 +54,7 @@ data class Submission(
     val aiFeedbackJson: String = "{}",
     val lecturerScore: Double? = null,
     val lecturerFeedback: String? = null,
+    val reviewedBy: String? = null,
     val finalScore: Double? = null,
     val status: SubmissionStatus = SubmissionStatus.SUBMITTED,
     val interRaterAgreement: Double? = null,
@@ -85,4 +86,5 @@ data class SpeechAssessmentResult(
     val scores: SpeechScores,
     val phonemes: List<PhonemeDiagnostic>,
     val nextDueDate: String? = null,
+    val submissionId: String? = null,
 )

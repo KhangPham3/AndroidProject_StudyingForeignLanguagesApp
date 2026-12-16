@@ -2,6 +2,8 @@ package com.dnc.ailang.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.dnc.ailang.BuildConfig
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class TokenStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -17,18 +19,66 @@ class TokenStore(context: Context) {
     }
 
     fun getToken(): String? = prefs.getString(KEY_TOKEN, null)
-    fun getUserId(): String? = prefs.getString(KEY_USER_ID, null)
+    fun getUserId(): String? = prefs.getUserIdOrNull()
     fun getFullName(): String? = prefs.getString(KEY_FULL_NAME, null)
     fun getRole(): String? = prefs.getString(KEY_ROLE, null)
 
-    fun clear() {
-        prefs.edit().clear().apply()
+    fun saveServerBaseUrl(rawInput: String): Result<String> {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_SERVER_BASE_URL).apply()
+            return Result.success(BuildConfig.API_BASE_URL)
+        }
+        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+        val parsed = withScheme.toHttpUrlOrNull()
+            ?: return Result.failure(IllegalArgumentException("Địa chỉ Server không hợp lệ"))
+
+        val explicitPort = withScheme.substringAfter("://").substringBefore("/").contains(":")
+        val finalUrl = if (!explicitPort && parsed.scheme == "http") {
+            parsed.newBuilder().port(8000).encodedPath("/").build().toString()
+        } else {
+            parsed.newBuilder().encodedPath("/").build().toString()
+        }
+        prefs.edit().putString(KEY_SERVER_BASE_URL, finalUrl).apply()
+        return Result.success(finalUrl)
     }
+
+    fun getServerBaseUrl(): String {
+        return prefs.getString(KEY_SERVER_BASE_URL, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.API_BASE_URL
+    }
+
+    fun getWsBaseUrl(): String {
+        val httpBase = getServerBaseUrl()
+        return when {
+            httpBase.startsWith("https://") -> "wss://" + httpBase.removePrefix("https://")
+            httpBase.startsWith("http://") -> "ws://" + httpBase.removePrefix("http://")
+            else -> BuildConfig.WS_BASE_URL
+        }
+    }
+
+    fun clear() {
+        // Preserve user-configured server URL across logout
+        prefs.edit()
+            .remove(KEY_TOKEN)
+            .remove(KEY_USER_ID)
+            .remove(KEY_FULL_NAME)
+            .remove(KEY_ROLE)
+            .apply()
+    }
+
+    private fun SharedPreferences.getUserIdOrNull(): String? = getString(KEY_USER_ID, null)
 
     companion object {
         private const val KEY_TOKEN = "jwt_token"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_FULL_NAME = "full_name"
         private const val KEY_ROLE = "user_role"
+        private const val KEY_SERVER_BASE_URL = "server_base_url"
     }
 }

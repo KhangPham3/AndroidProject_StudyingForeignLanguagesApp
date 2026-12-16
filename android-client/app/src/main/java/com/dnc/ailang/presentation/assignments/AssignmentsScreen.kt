@@ -1,6 +1,16 @@
 package com.dnc.ailang.presentation.assignments
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,138 +18,681 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.SkillType
+import com.dnc.ailang.presentation.components.AnimatedScoreRing
+import com.dnc.ailang.presentation.components.FluidWaveform
+import com.dnc.ailang.presentation.components.InteractivePhonemeRow
+import com.dnc.ailang.presentation.components.PulsingMicButton
+import com.dnc.ailang.presentation.components.SoftCard
+import com.dnc.ailang.presentation.components.SoftPill
+import com.dnc.ailang.presentation.theme.AilangPalette
 
 @Composable
-fun AssignmentsScreen(viewModel: AssignmentsViewModel) {
+fun AssignmentsScreen(
+    viewModel: AssignmentsViewModel,
+    onRequestAudioPermission: () -> Unit,
+    hasAudioPermission: () -> Boolean,
+) {
     val uiState by viewModel.uiState.collectAsState()
-    var answerText by remember { mutableStateOf("") }
+    AssignmentsContent(
+        uiState = uiState,
+        onRefreshAll = viewModel::refreshAll,
+        onSelectSkill = viewModel::selectSkill,
+        onSelectAssignment = viewModel::selectAssignment,
+        onPlayPromptAudio = { assignment, slow ->
+            if (uiState.isPlayingAudio) viewModel.stopAudio() else viewModel.playPromptAudio(assignment, slow)
+        },
+        onStartOrStopSpeaking = {
+            if (uiState.isRecordingSpeaking) {
+                viewModel.stopSpeakingAssignment()
+            } else if (hasAudioPermission()) {
+                viewModel.startSpeakingAssignment()
+            } else {
+                onRequestAudioPermission()
+            }
+        },
+        onSubmitAnswer = viewModel::submitAnswer,
+    )
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+@Composable
+fun AssignmentsContent(
+    uiState: AssignmentsUiState,
+    onRefreshAll: () -> Unit,
+    onSelectSkill: (SkillType?) -> Unit,
+    onSelectAssignment: (Assignment?) -> Unit,
+    onPlayPromptAudio: (Assignment, Boolean) -> Unit,
+    onStartOrStopSpeaking: () -> Unit,
+    onSubmitAnswer: (assignmentId: String, answer: String) -> Unit,
+) {
+    var modeTab by remember { mutableIntStateOf(0) } // 0 = Bài tập, 1 = Đã nộp
+    val assignmentTitles = remember(uiState.assignments) {
+        uiState.assignments.associate { it.assignmentId to it.title }
+    }
+
+    AnimatedContent(
+        targetState = uiState.selectedAssignment,
+        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        label = "assignment_workspace_transition",
+    ) { selected ->
+        if (selected != null) {
+            AssignmentWorkspace(
+                assignment = selected,
+                uiState = uiState,
+                onBack = { onSelectAssignment(null) },
+                onPlayPromptAudio = onPlayPromptAudio,
+                onStartOrStopSpeaking = onStartOrStopSpeaking,
+                onSubmitAnswer = onSubmitAnswer,
+            )
+            return@AnimatedContent
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AilangPalette.PearlCanvas)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            Text("Bài tập 4 Kỹ năng", style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(onClick = { viewModel.refreshAll() }) {
-                Text("Làm mới")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                FilterChip(
-                    selected = uiState.selectedSkill == null,
-                    onClick = { viewModel.selectSkill(null) },
-                    label = { Text("Tất cả") },
-                )
-            }
-            items(SkillType.entries) { skill ->
-                FilterChip(
-                    selected = uiState.selectedSkill == skill,
-                    onClick = { viewModel.selectSkill(skill) },
-                    label = { Text(skill.name) },
-                )
-            }
-        }
-
-        uiState.statusMessage?.let { msg ->
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(msg, color = MaterialTheme.colorScheme.secondary)
-        }
-
-        uiState.selectedAssignment?.let { selected ->
-            Spacer(modifier = Modifier.height(12.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("[${selected.skillType}] ${selected.title}", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(selected.contentPrompt)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = answerText,
-                        onValueChange = { answerText = it },
-                        label = { Text("Câu trả lời của bạn") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Clean 2-tab pill switcher
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AilangPalette.SoftMist)
+                        .padding(4.dp),
+                ) {
+                    SegmentPill(
+                        label = "Bài tập (${uiState.assignments.size})",
+                        selected = modeTab == 0,
+                        onClick = { modeTab = 0 },
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            viewModel.submitAnswer(selected.assignmentId, answerText)
-                            answerText = ""
-                        }) {
-                            Text("Nộp bài")
-                        }
-                        OutlinedButton(onClick = { viewModel.selectAssignment(null) }) {
-                            Text("Hủy")
-                        }
-                    }
+                    SegmentPill(
+                        label = "Đã nộp (${uiState.submissions.size})",
+                        selected = modeTab == 1,
+                        onClick = { modeTab = 1 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                IconButton(
+                    onClick = onRefreshAll,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(AilangPalette.PureWhite),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Làm mới",
+                        tint = AilangPalette.MutedSlate,
+                        modifier = Modifier.size(19.dp),
+                    )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            if (uiState.isRefreshing) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = AilangPalette.Cobalt,
+                    trackColor = AilangPalette.SoftMist,
+                )
+            }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(uiState.assignments, key = { it.assignmentId }) { assignment ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            "[${assignment.skillType}] ${assignment.title}",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(assignment.contentPrompt, style = MaterialTheme.typography.bodyMedium)
+            AnimatedVisibility(visible = !uiState.statusMessage.isNullOrBlank()) {
+                uiState.statusMessage?.let { msg ->
+                    Column {
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(onClick = { viewModel.selectAssignment(assignment) }) {
-                            Text("Làm bài")
-                        }
+                        SoftPill(
+                            text = msg,
+                            backgroundColor = AilangPalette.MintBg,
+                            textColor = AilangPalette.MintInk,
+                        )
                     }
                 }
             }
 
-            if (uiState.submissions.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Lịch sử nộp bài & Co-Grading", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (modeTab == 0) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = uiState.selectedSkill == null,
+                            onClick = { onSelectSkill(null) },
+                            label = { Text("Tất cả") },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.Cobalt,
+                                selectedLabelColor = Color.White,
+                                containerColor = AilangPalette.PureWhite,
+                            ),
+                            border = null,
+                        )
+                    }
+                    items(SkillType.entries) { skill ->
+                        FilterChip(
+                            selected = uiState.selectedSkill == skill,
+                            onClick = { onSelectSkill(skill) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = skillIcon(skill),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = { Text(skillLabel(skill)) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.Cobalt,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White,
+                                containerColor = AilangPalette.PureWhite,
+                            ),
+                            border = null,
+                        )
+                    }
                 }
-                items(uiState.submissions, key = { it.submissionId }) { sub ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text("Trạng thái: ${sub.status}", style = MaterialTheme.typography.labelMedium)
-                            Text("AI Score: ${sub.aiScore ?: "Đang chấm"} | Final: ${sub.finalScore ?: "Chờ GV"}")
-                            sub.lecturerFeedback?.let { fb ->
-                                Text("Nhận xét GV: $fb", style = MaterialTheme.typography.bodySmall)
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(uiState.assignments, key = { it.assignmentId }) { assignment ->
+                        val (bg, fg) = skillColors(assignment.skillType)
+                        SoftCard(
+                            padding = 14.dp,
+                            onClick = { onSelectAssignment(assignment) },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(bg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = skillIcon(assignment.skillType),
+                                        contentDescription = null,
+                                        tint = fg,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = assignment.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AilangPalette.SlateInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = assignment.contentPrompt,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AilangPalette.MutedSlate,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "Mở bài tập",
+                                    tint = AilangPalette.MutedSlate,
+                                )
                             }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (uiState.submissions.isEmpty()) {
+                        item {
+                            SoftCard {
+                                Text(
+                                    text = "Chưa có bài nộp nào",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = AilangPalette.SlateInk,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Hãy chọn một bài tập để AI chấm tự động.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AilangPalette.MutedSlate,
+                                )
+                            }
+                        }
+                    } else {
+                        items(uiState.submissions, key = { it.submissionId }) { sub ->
+                            SubmissionResultCard(
+                                submission = sub,
+                                assignmentTitle = assignmentTitles[sub.assignmentId],
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AssignmentWorkspace(
+    assignment: Assignment,
+    uiState: AssignmentsUiState,
+    onBack: () -> Unit,
+    onPlayPromptAudio: (Assignment, Boolean) -> Unit,
+    onStartOrStopSpeaking: () -> Unit,
+    onSubmitAnswer: (assignmentId: String, answer: String) -> Unit,
+) {
+    var answerText by remember(assignment.assignmentId) { mutableStateOf("") }
+    var useTextFallbackForSpeaking by remember(assignment.assignmentId) { mutableStateOf(false) }
+    val (skillBg, skillFg) = skillColors(assignment.skillType)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AilangPalette.PearlCanvas)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(AilangPalette.PureWhite),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Quay lại",
+                    tint = AilangPalette.SlateInk,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            SoftPill(text = skillLabel(assignment.skillType), backgroundColor = skillBg, textColor = skillFg)
+            Spacer(modifier = Modifier.weight(1f))
+            if (assignment.skillType == SkillType.SPEAKING) {
+                IconButton(
+                    onClick = { onPlayPromptAudio(assignment, false) },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(AilangPalette.SoftCobaltBg),
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isPlayingAudio) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = "Nghe mẫu",
+                        tint = AilangPalette.Cobalt,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { onPlayPromptAudio(assignment, true) },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(AilangPalette.SoftMist),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SlowMotionVideo,
+                        contentDescription = "Nghe chậm 0.75x",
+                        tint = AilangPalette.MutedSlate,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        SoftCard {
+            Text(
+                text = assignment.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = AilangPalette.SlateInk,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = assignment.contentPrompt,
+                style = MaterialTheme.typography.bodyMedium,
+                color = AilangPalette.MutedSlate,
+            )
+        }
+
+        if (assignment.skillType == SkillType.LISTENING) {
+            Spacer(modifier = Modifier.height(14.dp))
+            SoftCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .clickable { onPlayPromptAudio(assignment, false) },
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            shadowElevation = 5.dp,
+                        ) {
+                            Box(
+                                modifier = Modifier.background(
+                                    Brush.linearGradient(listOf(AilangPalette.Cobalt, AilangPalette.SkyBlue))
+                                ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isPlayingAudio) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = "Nghe bài",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onPlayPromptAudio(assignment, true) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = AilangPalette.SoftMist,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SlowMotionVideo,
+                                    contentDescription = "Nghe chậm",
+                                    tint = AilangPalette.SlateInk,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "0.75x",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AilangPalette.SlateInk,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FluidWaveform(
+                        amplitude = if (uiState.isPlayingAudio) 0.72f else 0f,
+                        isActive = uiState.isPlayingAudio,
+                        barColor = AilangPalette.Cobalt,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (uiState.isPlayingAudio) "Đang phát giọng Mỹ..." else "Chạm để nghe câu mẫu",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (uiState.isPlayingAudio) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (assignment.skillType == SkillType.SPEAKING && !useTextFallbackForSpeaking) {
+            SoftCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PulsingMicButton(
+                        isRecording = uiState.isRecordingSpeaking,
+                        isWaiting = uiState.isWaitingSpeakingResult,
+                        amplitude = uiState.speakingAmplitude,
+                        onClick = onStartOrStopSpeaking,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FluidWaveform(
+                        amplitude = uiState.speakingAmplitude,
+                        isActive = uiState.isRecordingSpeaking,
+                        barColor = if (uiState.isRecordingSpeaking) AilangPalette.Coral else AilangPalette.Cobalt,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = when {
+                            uiState.isRecordingSpeaking -> "Đang ghi âm... Chạm để nộp bài"
+                            uiState.isWaitingSpeakingResult -> "Đang chấm phát âm..."
+                            else -> "Chạm để ghi âm & nộp bài"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (uiState.isRecordingSpeaking) AilangPalette.CoralInk else AilangPalette.MutedSlate,
+                    )
+
+                    AnimatedVisibility(visible = uiState.speakingPartial.isNotBlank()) {
+                        Text(
+                            text = "\"${uiState.speakingPartial}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AilangPalette.SkyInk,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = uiState.speakingResult != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    uiState.speakingResult?.let { res ->
+                        Column {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                AnimatedScoreRing(score = res.scores.overall)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "Accuracy ${"%.0f".format(res.scores.accuracy)} • Fluency ${"%.0f".format(res.scores.fluency)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = AilangPalette.SlateInk,
+                                    )
+                                    Text(
+                                        text = "Completeness ${"%.0f".format(res.scores.completeness)} • Prosody ${"%.0f".format(res.scores.prosody)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = AilangPalette.MutedSlate,
+                                    )
+                                    SoftPill(
+                                        text = "Đã gửi Giảng viên duyệt",
+                                        backgroundColor = AilangPalette.SoftSkyBg,
+                                        textColor = AilangPalette.SkyInk,
+                                    )
+                                }
+                            }
+                            if (res.phonemes.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                InteractivePhonemeRow(phonemes = res.phonemes)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = { useTextFallbackForSpeaking = true },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("Nhập chữ (ngoại tuyến)", style = MaterialTheme.typography.labelSmall, color = AilangPalette.MutedSlate)
+                }
+            }
+        } else {
+            SoftCard {
+                if (assignment.skillType == SkillType.WRITING) {
+                    val wordCount = remember(answerText) {
+                        Regex("[A-Za-z']+").findAll(answerText).count()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        SoftPill(
+                            text = "$wordCount từ",
+                            backgroundColor = AilangPalette.SoftMist,
+                            textColor = AilangPalette.MutedSlate,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                OutlinedTextField(
+                    value = answerText,
+                    onValueChange = { answerText = it },
+                    label = { Text("Câu trả lời") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = if (assignment.skillType == SkillType.WRITING) 5 else 2,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AilangPalette.Cobalt,
+                        unfocusedBorderColor = AilangPalette.SoftBorder,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        onSubmitAnswer(assignment.assignmentId, answerText)
+                        answerText = ""
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Cobalt),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text("Nộp bài", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(11.dp),
+        color = if (selected) AilangPalette.PureWhite else Color.Transparent,
+        shadowElevation = if (selected) 2.dp else 0.dp,
+    ) {
+        Box(
+            modifier = Modifier.padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            )
+        }
+    }
+}
+
+private fun skillLabel(skill: SkillType): String = when (skill) {
+    SkillType.SPEAKING -> "Nói"
+    SkillType.LISTENING -> "Nghe"
+    SkillType.READING -> "Đọc"
+    SkillType.WRITING -> "Viết"
+}
+
+private fun skillIcon(skill: SkillType): ImageVector = when (skill) {
+    SkillType.SPEAKING -> Icons.Rounded.Mic
+    SkillType.LISTENING -> Icons.Rounded.Headphones
+    SkillType.READING -> Icons.AutoMirrored.Rounded.MenuBook
+    SkillType.WRITING -> Icons.Rounded.EditNote
+}
+
+private fun skillColors(skill: SkillType): Pair<Color, Color> = when (skill) {
+    SkillType.SPEAKING -> AilangPalette.SoftSkyBg to AilangPalette.SkyInk
+    SkillType.LISTENING -> AilangPalette.AmberBg to AilangPalette.AmberInk
+    SkillType.READING -> AilangPalette.MintBg to AilangPalette.MintInk
+    SkillType.WRITING -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt
 }

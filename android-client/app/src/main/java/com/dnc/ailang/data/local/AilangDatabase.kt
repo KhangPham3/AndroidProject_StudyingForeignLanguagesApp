@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         AssignmentEntity::class,
         SubmissionEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AilangDatabase : RoomDatabase() {
@@ -30,7 +30,9 @@ abstract class AilangDatabase : RoomDatabase() {
                     context.applicationContext,
                     AilangDatabase::class.java,
                     "ailang_offline.db",
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration(true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

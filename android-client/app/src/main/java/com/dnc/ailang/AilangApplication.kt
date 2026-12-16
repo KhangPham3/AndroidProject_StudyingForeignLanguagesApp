@@ -1,10 +1,12 @@
 package com.dnc.ailang
 
 import android.app.Application
+import com.dnc.ailang.data.audio.AmericanTtsManager
 import com.dnc.ailang.data.local.AilangDatabase
 import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.AuthInterceptor
+import com.dnc.ailang.data.remote.DynamicBaseUrlInterceptor
 import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.data.repository.AssignmentRepositoryImpl
 import com.dnc.ailang.data.repository.AuthRepositoryImpl
@@ -29,6 +31,8 @@ class AilangApplication : Application() {
         private set
     lateinit var speechWebSocketClient: SpeechWebSocketClient
         private set
+    lateinit var ttsManager: AmericanTtsManager
+        private set
 
     lateinit var authRepository: AuthRepository
         private set
@@ -46,6 +50,7 @@ class AilangApplication : Application() {
             level = HttpLoggingInterceptor.Level.BASIC
         }
         okHttpClient = OkHttpClient.Builder()
+            .addInterceptor(DynamicBaseUrlInterceptor(tokenStore))
             .addInterceptor(AuthInterceptor(tokenStore))
             .addInterceptor(logging)
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -53,13 +58,14 @@ class AilangApplication : Application() {
             .build()
 
         apiService = Retrofit.Builder()
-            .baseUrl(BuildConfig.API_BASE_URL)
+            .baseUrl(tokenStore.getServerBaseUrl())
             .client(okHttpClient)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(ApiService::class.java)
 
-        speechWebSocketClient = SpeechWebSocketClient(okHttpClient, BuildConfig.WS_BASE_URL)
+        speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore)
+        ttsManager = AmericanTtsManager(this)
 
         authRepository = AuthRepositoryImpl(apiService, tokenStore)
         studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore)

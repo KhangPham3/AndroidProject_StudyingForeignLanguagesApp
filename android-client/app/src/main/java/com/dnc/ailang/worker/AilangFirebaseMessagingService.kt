@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.dnc.ailang.AilangApplication
+import com.dnc.ailang.domain.repository.AuthRepository
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +27,7 @@ class AilangFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val title = message.notification?.title ?: "DNC AI Language"
+        val title = message.notification?.title ?: "English For Everyone"
         val body = message.notification?.body ?: "Bạn có cập nhật điểm mới."
         showNotification(title, body)
     }
@@ -48,5 +50,20 @@ class AilangFirebaseMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .build()
         manager.notify(System.currentTimeMillis().toInt(), notification)
+    }
+
+    companion object {
+        /** Best-effort FCM token registration after login (no-op if google-services.json is absent). */
+        fun syncCurrentTokenBestEffort(authRepository: AuthRepository) {
+            runCatching {
+                FirebaseMessaging.getInstance().token.addOnSuccessListener { fcmToken ->
+                    if (!fcmToken.isNullOrBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            authRepository.updateFcmToken(fcmToken)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

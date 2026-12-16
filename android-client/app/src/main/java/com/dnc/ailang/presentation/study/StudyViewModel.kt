@@ -2,6 +2,7 @@ package com.dnc.ailang.presentation.study
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dnc.ailang.data.audio.AmericanTtsManager
 import com.dnc.ailang.data.audio.AudioRecorderManager
 import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.domain.model.DailyPlanItem
@@ -20,8 +21,13 @@ import kotlinx.coroutines.launch
 data class StudyUiState(
     val cards: List<DailyPlanItem> = emptyList(),
     val currentIndex: Int = 0,
+    val pendingSyncCount: Int = 0,
     val isRefreshing: Boolean = false,
     val isRecordingSpeech: Boolean = false,
+    val isWaitingResult: Boolean = false,
+    val recordingAmplitude: Float = 0f,
+    val isPlayingTts: Boolean = false,
+    val isTtsReady: Boolean = false,
     val partialTranscript: String = "",
     val speechResult: SpeechAssessmentResult? = null,
     val statusMessage: String? = null,
@@ -33,6 +39,7 @@ class StudyViewModel(
     private val authRepository: AuthRepository,
     private val audioRecorderManager: AudioRecorderManager,
     private val speechWebSocketClient: SpeechWebSocketClient,
+    private val ttsManager: AmericanTtsManager,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StudyUiState())
@@ -51,6 +58,21 @@ class StudyViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            getDailyPlanUseCase.observePendingCount().collect { count ->
+                _uiState.update { it.copy(pendingSyncCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            ttsManager.isSpeaking.collect { speaking ->
+                _uiState.update { it.copy(isPlayingTts = speaking) }
+            }
+        }
+        viewModelScope.launch {
+            ttsManager.isReady.collect { ready ->
+                _uiState.update { it.copy(isTtsReady = ready) }
+            }
+        }
         refresh()
     }
 
@@ -67,8 +89,22 @@ class StudyViewModel(
         }
     }
 
+    fun playSampleAudio(slow: Boolean = false) {
+        val current = _uiState.value.cards.getOrNull(_uiState.value.currentIndex) ?: return
+        if (!ttsManager.isReady.value) {
+            _uiState.update { it.copy(statusMessage = "Thiết bị chưa cài đặt bộ đọc tiếng Anh Mỹ (TTS)") }
+            return
+        }
+        ttsManager.speak(current.item.contentText, slow = slow)
+    }
+
+    fun stopSampleAudio() {
+        ttsManager.stop()
+    }
+
     fun rateCurrentCard(rating: ReviewRating) {
         val current = _uiState.value.cards.getOrNull(_uiState.value.currentIndex) ?: return
+        ttsManager.stop()
         viewModelScope.launch {
             recordReviewUseCase(current.item.itemId, rating)
             _uiState.update { state ->
@@ -77,6 +113,7 @@ class StudyViewModel(
                     currentIndex = nextIdx,
                     speechResult = null,
                     partialTranscript = "",
+                    recordingAmplitude = 0f,
                     statusMessage = "Đã lưu đánh giá ${rating.label} (Offline-First)",
                 )
             }
@@ -91,9 +128,12 @@ class StudyViewModel(
             return
         }
 
+        ttsManager.stop()
         _uiState.update {
             it.copy(
                 isRecordingSpeech = true,
+                isWaitingResult = false,
+                recordingAmplitude = 0f,
                 partialTranscript = "",
                 speechResult = null,
                 statusMessage = null,
@@ -112,24 +152,42 @@ class StudyViewModel(
                     _uiState.update {
                         it.copy(
                             isRecordingSpeech = false,
+                            isWaitingResult = false,
+                            recordingAmplitude = 0f,
                             speechResult = result,
-                            statusMessage = "Điểm tổng: ${result.scores.overall}",
+                            statusMessage = "Điểm tổng: %.1f/100 | Cập nhật lịch FSRS".format(result.scores.overall),
                         )
                     }
+                    refresh()
                 }
 
                 override fun onError(message: String) {
                     _uiState.update {
-                        it.copy(isRecordingSpeech = false, statusMessage = message)
+                        it.copy(
+                            isRecordingSpeech = false,
+                            isWaitingResult = false,
+                            recordingAmplitude = 0f,
+                            statusMessage = message,
+                        )
                     }
                 }
             },
         )
 
         recordingJob = viewModelScope.launch {
-            audioRecorderManager.startStreaming { pcmChunk ->
-                speechWebSocketClient.sendPcmChunk(pcmChunk)
-            }
+            audioRecorderManager.startStreaming(
+                onError = { err ->
+                    _uiState.update {
+                        it.copy(isRecordingSpeech = false, recordingAmplitude = 0f, statusMessage = err)
+                    }
+                },
+                onAmplitude = { amp ->
+                    _uiState.update { it.copy(recordingAmplitude = amp) }
+                },
+                onChunk = { pcmChunk ->
+                    speechWebSocketClient.sendPcmChunk(pcmChunk)
+                },
+            )
         }
     }
 
@@ -138,12 +196,13 @@ class StudyViewModel(
         recordingJob?.cancel()
         recordingJob = null
         speechWebSocketClient.sendEndOfStream()
-        _uiState.update { it.copy(isRecordingSpeech = false) }
+        _uiState.update { it.copy(isRecordingSpeech = false, isWaitingResult = true, recordingAmplitude = 0f) }
     }
 
     override fun onCleared() {
         super.onCleared()
         audioRecorderManager.stopStreaming()
         speechWebSocketClient.close()
+        ttsManager.stop()
     }
 }

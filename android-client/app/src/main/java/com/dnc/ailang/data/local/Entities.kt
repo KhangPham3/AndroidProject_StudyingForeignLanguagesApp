@@ -29,6 +29,7 @@ data class UserMemoryStateEntity(
 @Entity(tableName = "review_logs")
 data class ReviewLogEntity(
     @PrimaryKey val logId: String,
+    val stateId: String? = null,
     val userId: String,
     val itemId: String,
     val rating: Int,
@@ -58,6 +59,7 @@ data class SubmissionEntity(
     val aiFeedbackJson: String,
     val lecturerScore: Double?,
     val lecturerFeedback: String?,
+    val reviewedBy: String? = null,
     val finalScore: Double?,
     val status: String,
     val interRaterAgreement: Double?,

@@ -136,6 +136,7 @@ data class SubmissionDto(
     @SerializedName("ai_feedback") val aiFeedback: JsonElement? = null,
     @SerializedName("lecturer_score") val lecturerScore: Double? = null,
     @SerializedName("lecturer_feedback") val lecturerFeedback: String? = null,
+    @SerializedName("reviewed_by") val reviewedBy: String? = null,
     @SerializedName("final_score") val finalScore: Double? = null,
     val status: String,
     @SerializedName("inter_rater_agreement") val interRaterAgreement: Double? = null,

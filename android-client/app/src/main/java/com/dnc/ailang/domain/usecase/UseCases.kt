@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 
 class GetDailyPlanUseCase(private val studyRepository: StudyRepository) {
     operator fun invoke(): Flow<List<DailyPlanItem>> = studyRepository.observeDailyPlan()
+    fun observePendingCount(): Flow<Int> = studyRepository.observePendingReviewCount()
     suspend fun refresh(): Result<Unit> = studyRepository.refreshDailyPlan()
 }
 
@@ -25,6 +26,9 @@ class SubmitAssignmentUseCase(private val assignmentRepository: AssignmentReposi
 
     fun observeSubmissions(): Flow<List<Submission>> =
         assignmentRepository.observeMySubmissions()
+
+    fun observePendingCount(): Flow<Int> =
+        assignmentRepository.observePendingSubmissionCount()
 
     suspend fun refresh(skillType: SkillType?): Result<Unit> =
         assignmentRepository.refreshAssignments(skillType)

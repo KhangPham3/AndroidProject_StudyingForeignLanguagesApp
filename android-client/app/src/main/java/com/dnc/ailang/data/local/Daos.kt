@@ -14,6 +14,12 @@ interface LearningDao {
     @Query("SELECT * FROM user_memory_states")
     fun observeMemoryStates(): Flow<List<UserMemoryStateEntity>>
 
+    @Query("SELECT * FROM user_memory_states WHERE userId = :userId AND itemId = :itemId LIMIT 1")
+    suspend fun getMemoryStateByItem(userId: String, itemId: String): UserMemoryStateEntity?
+
+    @Query("SELECT COUNT(*) FROM review_logs WHERE isSynced = 0")
+    fun observePendingReviewCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLearningItems(items: List<LearningItemEntity>)
 
@@ -55,4 +61,7 @@ interface AssignmentDao {
 
     @Query("UPDATE submissions SET isSynced = 1 WHERE submissionId IN (:submissionIds)")
     suspend fun markSubmissionsSynced(submissionIds: List<String>)
+
+    @Query("SELECT COUNT(*) FROM submissions WHERE isSynced = 0")
+    fun observePendingSubmissionCount(): Flow<Int>
 }

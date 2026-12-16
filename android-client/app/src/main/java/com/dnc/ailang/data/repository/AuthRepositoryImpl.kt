@@ -76,5 +76,7 @@ class AuthRepositoryImpl(
 
     override fun getCachedToken(): String? = tokenStore.getToken()
     override fun getCachedUserId(): String? = tokenStore.getUserId()
+    override fun getServerUrl(): String = tokenStore.getServerBaseUrl()
+    override fun updateServerUrl(rawInput: String): Result<String> = tokenStore.saveServerBaseUrl(rawInput)
     override fun logout() = tokenStore.clear()
 }

@@ -1,5 +1,6 @@
 package com.dnc.ailang.data.remote
 
+import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.domain.model.PhonemeColor
 import com.dnc.ailang.domain.model.PhonemeDiagnostic
 import com.dnc.ailang.domain.model.SpeechAssessmentResult
@@ -15,7 +16,7 @@ import okio.ByteString.Companion.toByteString
 
 class SpeechWebSocketClient(
     private val okHttpClient: OkHttpClient,
-    private val wsBaseUrl: String,
+    private val tokenStore: TokenStore,
     private val gson: Gson = Gson(),
 ) {
     private var webSocket: WebSocket? = null
@@ -27,9 +28,22 @@ class SpeechWebSocketClient(
     }
 
     fun connect(itemId: String, jwtToken: String, listener: Listener) {
-        val url = "${wsBaseUrl.trimEnd('/')}/ws/v1/speech/assess/$itemId?token=$jwtToken"
+        val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
+        connectUrl("$wsBaseUrl/ws/v1/speech/assess/$itemId?token=$jwtToken", listener)
+    }
+
+    fun connectAssignment(assignmentId: String, jwtToken: String, listener: Listener) {
+        val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
+        connectUrl("$wsBaseUrl/ws/v1/speech/assess-assignment/$assignmentId?token=$jwtToken", listener)
+    }
+
+    private fun connectUrl(url: String, listener: Listener) {
+        close()
         val request = Request.Builder().url(url).build()
-        webSocket = okHttpClient.newWebSocket(
+        var receivedFinal = false
+        var closedByClient = false
+        lateinit var currentWs: WebSocket
+        currentWs = okHttpClient.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -40,6 +54,7 @@ class SpeechWebSocketClient(
                                 listener.onPartialTranscript(root.get("text")?.asString ?: "")
                             }
                             "final" -> {
+                                receivedFinal = true
                                 val scoresObj = root.getAsJsonObject("scores")
                                 val scores = SpeechScores(
                                     accuracy = scoresObj.get("accuracy").asDouble,
@@ -63,10 +78,11 @@ class SpeechWebSocketClient(
                                 }
                                 listener.onFinalAssessment(
                                     SpeechAssessmentResult(
-                                        assessmentId = root.get("assessment_id").asString,
+                                        assessmentId = root.get("assessment_id")?.takeIf { !it.isJsonNull }?.asString ?: "",
                                         scores = scores,
                                         phonemes = phonemes,
                                         nextDueDate = root.get("next_due_date")?.takeIf { !it.isJsonNull }?.asString,
+                                        submissionId = root.get("submission_id")?.takeIf { !it.isJsonNull }?.asString,
                                     )
                                 )
                             }
@@ -77,10 +93,18 @@ class SpeechWebSocketClient(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    listener.onError(t.message ?: "WebSocket connection failed")
+                    if (!receivedFinal && !closedByClient && webSocket === this@SpeechWebSocketClient.webSocket) {
+                        listener.onError(t.message ?: "Không thể kết nối máy chủ phát âm")
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    closedByClient = true
+                    webSocket.close(1000, null)
                 }
             },
         )
+        webSocket = currentWs
     }
 
     fun sendPcmChunk(pcm960Bytes: ByteArray) {

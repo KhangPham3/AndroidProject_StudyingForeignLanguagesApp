@@ -80,6 +80,9 @@ class SyncWorker(
                     }
                 )
             }
+            // Pull latest AI_PROCESSED / ADMIN_APPROVED statuses & daily plan after sync
+            app.assignmentRepository.refreshMySubmissions()
+            app.studyRepository.refreshDailyPlan()
             Result.success()
         }.getOrElse {
             Result.retry()
