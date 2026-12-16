@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 import pickle
 import statistics
+import sys
 import time
 from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.ai.factory import ai_registry
 
