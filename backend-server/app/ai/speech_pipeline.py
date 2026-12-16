@@ -1,5 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
+import difflib
 import logging
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +12,95 @@ from app.ai.interfaces import ISpeechAssessor, PhonemeResult, SpeechAssessmentRe
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+FEATURE_NAMES_40: list[str] = [
+    "gop_mean",
+    "gop_std",
+    "gop_min",
+    "gop_p10",
+    "gop_p25",
+    "gop_p50",
+    "gop_p75",
+    "gop_worst3_mean",
+    "lpp_mean",
+    "lpp_std",
+    "lpp_p10",
+    "align_prob_mean",
+    "align_prob_min",
+    "err_rate_08",
+    "err_rate_18",
+    "err_rate_30",
+    "err_rate_50",
+    "neg_ctc_loss_per_ph",
+    "neg_ctc_loss_per_frame",
+    "per",
+    "sub_rate",
+    "del_rate",
+    "ins_rate",
+    "ph_seq_match",
+    "pred_target_len_ratio",
+    "mean_frame_entropy",
+    "non_blank_ratio",
+    "active_dur_sec",
+    "phonemes_per_sec",
+    "pause_ratio",
+    "max_pause_sec",
+    "long_pause_rate",
+    "ph_dur_std",
+    "rms_cv",
+    "word_count",
+    "target_ph_count",
+    "whisper_wer",
+    "whisper_char_sim",
+    "whisper_avg_logprob",
+    "whisper_completeness",
+]
+
+
+def _normalize_words(text: str) -> list[str]:
+    return re.findall(r"[a-z']+", text.lower())
+
+
+def _edit_ops_rate(ref: list[Any], hyp: list[Any]) -> tuple[float, float, float, float]:
+    n, m = len(ref), len(hyp)
+    if n == 0:
+        return (0.0 if m == 0 else 1.0), 0.0, 0.0, float(m)
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    op = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        dp[i][0], op[i][0] = i, 2
+    for j in range(1, m + 1):
+        dp[0][j], op[0][j] = j, 3
+    for i in range(1, n + 1):
+        ri = ref[i - 1]
+        for j in range(1, m + 1):
+            if ri == hyp[j - 1]:
+                dp[i][j], op[i][j] = dp[i - 1][j - 1], 0
+            else:
+                s_c = dp[i - 1][j - 1] + 1
+                d_c = dp[i - 1][j] + 1
+                i_c = dp[i][j - 1] + 1
+                best = min(s_c, d_c, i_c)
+                dp[i][j] = best
+                op[i][j] = 1 if best == s_c else (2 if best == d_c else 3)
+    i, j = n, m
+    subs = dels = inss = 0
+    while i > 0 or j > 0:
+        c = op[i][j]
+        if c == 0:
+            i -= 1
+            j -= 1
+        elif c == 1:
+            subs += 1
+            i -= 1
+            j -= 1
+        elif c == 2:
+            dels += 1
+            i -= 1
+        else:
+            inss += 1
+            j -= 1
+    return (subs + dels + inss) / n, subs / n, dels / n, inss / n
 
 
 def classify_gop_color(gop_score: float) -> tuple[str, bool]:
@@ -111,10 +203,13 @@ class RealSpeechAssessor(ISpeechAssessor):
         self._wav2vec_model = None
         self._wav2vec_processor = None
         self._gop_regressor = None
+        self._espeak_backend = None
+        self._phoneme_sep = None
         self._phonemizer_fn = None
         self._vocab: dict[str, int] = {}
         self._id_to_token: dict[int, str] = {}
         self._blank_id: int = 0
+        self._executor = ThreadPoolExecutor(max_workers=2)
         self._settings = get_settings()
 
     def load(self) -> None:
@@ -122,6 +217,9 @@ class RealSpeechAssessor(ISpeechAssessor):
         import torch
         from faster_whisper import WhisperModel  # type: ignore
         from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor  # type: ignore
+
+        logging.getLogger("phonemizer").setLevel(logging.ERROR)
+        warnings.filterwarnings("ignore", message="X does not have valid feature names")
 
         device = self._settings.AI_DEVICE
         compute_type = "int8" if device == "cpu" else self._settings.WHISPER_COMPUTE_TYPE
@@ -160,16 +258,32 @@ class RealSpeechAssessor(ISpeechAssessor):
         self._blank_id = int(getattr(self._wav2vec_processor.tokenizer, "pad_token_id", 0) or 0)
 
         try:
-            from phonemizer import phonemize  # type: ignore
+            from phonemizer.backend import EspeakBackend  # type: ignore
+            from phonemizer.separator import Separator  # type: ignore
 
-            self._phonemizer_fn = phonemize
-            # Pre-warm espeak-ng subprocess/library so first live WebSocket request pays 0ms init cost
+            self._espeak_backend = EspeakBackend(
+                "en-us",
+                preserve_punctuation=False,
+                with_stress=False,
+                words_mismatch="ignore",
+            )
+            self._phoneme_sep = Separator(phone=" ", word="|")
             try:
-                _ = phonemize("hello", language="en-us", backend="espeak", strip=True)
+                _ = self._espeak_backend.phonemize(["hello"], separator=self._phoneme_sep, strip=True)
             except Exception as warm_exc:
-                logger.warning("phonemizer pre-warmup skipped (%s)", warm_exc)
+                logger.warning("EspeakBackend pre-warmup skipped (%s)", warm_exc)
         except Exception as exc:
-            logger.warning("phonemizer unavailable (%s); falling back to IPA string tokens.", exc)
+            logger.warning("EspeakBackend unavailable (%s); trying phonemize fallback.", exc)
+            try:
+                from phonemizer import phonemize  # type: ignore
+
+                self._phonemizer_fn = phonemize
+                try:
+                    _ = phonemize("hello", language="en-us", backend="espeak", strip=True)
+                except Exception as warm_exc:
+                    logger.warning("phonemizer pre-warmup skipped (%s)", warm_exc)
+            except Exception as fallback_exc:
+                logger.warning("phonemizer unavailable (%s); falling back to IPA string tokens.", fallback_exc)
 
         lgbm_path = Path(self._settings.GOP_LIGHTGBM_PATH)
         if lgbm_path.exists():
@@ -242,7 +356,25 @@ class RealSpeechAssessor(ISpeechAssessor):
         return waveform
 
     def _word_to_phonemes(self, word: str, fallback_ipa: str) -> list[str]:
-        clean = re.sub(r"[^A-Za-z']", "", word).strip()
+        clean = re.sub(r"[^A-Za-z']", "", word).strip().lower()
+        if self._espeak_backend is not None and self._phoneme_sep is not None and clean:
+            try:
+                ipa_list = self._espeak_backend.phonemize(
+                    [clean], separator=self._phoneme_sep, strip=True
+                )
+                ipa_out = ipa_list[0] if ipa_list else ""
+                tokens: list[str] = []
+                for tok in ipa_out.replace("|", " ").split():
+                    if tok in self._vocab:
+                        tokens.append(tok)
+                    else:
+                        for ch in tok:
+                            if ch in self._vocab:
+                                tokens.append(ch)
+                if tokens:
+                    return tokens
+            except Exception:
+                pass
         if self._phonemizer_fn is not None and clean:
             try:
                 ipa_out = self._phonemizer_fn(clean, language="en-us", backend="espeak", strip=True)
@@ -251,8 +383,7 @@ class RealSpeechAssessor(ISpeechAssessor):
                     return tokens
             except Exception:
                 pass
-        fallback_tokens = [ch for ch in fallback_ipa if ch in self._vocab and ch not in (" ", "|", "/")]
-        return fallback_tokens
+        return [ch for ch in fallback_ipa if ch in self._vocab and ch not in (" ", "|", "/")]
 
     def assess_utterance(
         self,
@@ -261,6 +392,7 @@ class RealSpeechAssessor(ISpeechAssessor):
         ipa_transcription: str,
     ) -> SpeechAssessmentResult:
         import torch
+        import torch.nn.functional as F
         import torchaudio
 
         if self._whisper is None or self._wav2vec_model is None or self._wav2vec_processor is None:
@@ -280,73 +412,130 @@ class RealSpeechAssessor(ISpeechAssessor):
             )
 
         trimmed = self._trim_with_vad(waveform)
-        segments, _ = self._whisper.transcribe(trimmed, language="en", beam_size=1, vad_filter=True)
-        transcript = " ".join(seg.text.strip() for seg in segments).strip()
 
-        inputs = self._wav2vec_processor(trimmed, sampling_rate=16000, return_tensors="pt", padding=True)
-        with torch.no_grad():
-            logits = self._wav2vec_model(inputs.input_values.to(self._settings.AI_DEVICE)).logits
-            log_probs_t = torch.log_softmax(logits, dim=-1).squeeze(0).cpu()  # [T, V]
+        def _run_whisper() -> list[Any]:
+            segs, _ = self._whisper.transcribe(
+                trimmed,
+                language="en",
+                beam_size=1,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                without_timestamps=True,
+            )
+            return list(segs)
+
+        def _run_wav2vec() -> Any:
+            inputs = self._wav2vec_processor(trimmed, sampling_rate=16000, return_tensors="pt", padding=True)
+            with torch.no_grad():
+                logits = self._wav2vec_model(inputs.input_values.to(self._settings.AI_DEVICE)).logits
+                return torch.log_softmax(logits, dim=-1).squeeze(0).cpu()  # [T, V]
+
+        whisper_fut = self._executor.submit(_run_whisper)
+        log_probs_t = _run_wav2vec()
+        seg_list = whisper_fut.result()
+        transcript = " ".join(seg.text.strip() for seg in seg_list).strip()
 
         log_probs = log_probs_t.numpy()
-        num_frames = max(1, log_probs.shape[0])
+        num_frames, vocab_size = log_probs.shape
+        num_frames = max(1, num_frames)
         frame_duration = 0.02
 
         words = expected_text.strip().split() or ["speech"]
         ipa_words = [tok for tok in ipa_transcription.strip("/ ").split() if tok]
+        ref_words = _normalize_words(expected_text)
+        word_count = float(max(1, len(ref_words) if ref_words else len(words)))
 
-        # Build aligned target phoneme list across all words
+        # Build aligned target phoneme list across all words (1-to-1 with target_ids)
         word_phoneme_pairs: list[tuple[str, str]] = []
         target_ids: list[int] = []
         for idx, word in enumerate(words):
             fb = ipa_words[idx] if idx < len(ipa_words) else word.lower()
-            phs = self._word_to_phonemes(word, fb)
-            if not phs:
-                word_phoneme_pairs.append((word, fb))
-            else:
-                for ph in phs:
+            for ph in self._word_to_phonemes(word, fb):
+                if ph in self._vocab:
                     word_phoneme_pairs.append((word, ph))
                     target_ids.append(self._vocab[ph])
+        target_ph_count = float(max(1, len(target_ids)))
 
+        # Free CTC greedy decoding -> PER / Sub / Del / Ins
+        raw_pred = np.argmax(log_probs, axis=-1).tolist()
+        pred_ids: list[int] = []
+        prev_tok = None
+        for tok in raw_pred:
+            if tok != prev_tok and tok != self._blank_id:
+                pred_ids.append(tok)
+            prev_tok = tok
+
+        per, sub_rate, del_rate, ins_rate = _edit_ops_rate(target_ids, pred_ids)
+        ph_seq_match = difflib.SequenceMatcher(None, pred_ids, target_ids).ratio() if target_ids else 0.0
+        pred_target_len_ratio = len(pred_ids) / target_ph_count
+
+        # Exact CTC Marginal Loss + Forced Alignment via torchaudio.functional.merge_tokens
         phonemes: list[PhonemeResult] = []
-        use_forced_align = bool(target_ids) and num_frames >= len(target_ids)
+        raw_gops: list[float] = []
+        lpps: list[float] = []
+        align_probs: list[float] = []
+        ph_durs: list[float] = []
+        gaps: list[float] = []
+        neg_ctc_loss_per_ph = -10.0
+        neg_ctc_loss_per_frame = -5.0
+        active_start_f, active_end_f = 0, num_frames
 
-        if use_forced_align:
+        if target_ids and num_frames >= len(target_ids):
+            targets_t = torch.tensor(target_ids, dtype=torch.int32)
             try:
-                targets_t = torch.tensor(target_ids, dtype=torch.int32).unsqueeze(0)
-                aligned_tokens, _ = torchaudio.functional.forced_align(
+                ctc_loss_val = float(
+                    F.ctc_loss(
+                        log_probs_t.unsqueeze(1),
+                        targets_t,
+                        torch.tensor([num_frames], dtype=torch.int32),
+                        torch.tensor([len(target_ids)], dtype=torch.int32),
+                        blank=self._blank_id,
+                        reduction="sum",
+                        zero_infinity=True,
+                    ).item()
+                )
+                if np.isfinite(ctc_loss_val):
+                    neg_ctc_loss_per_ph = -ctc_loss_val / len(target_ids)
+                    neg_ctc_loss_per_frame = -ctc_loss_val / num_frames
+            except Exception as exc:
+                logger.debug("CTC loss fallback due to: %s", exc)
+
+            try:
+                aligned_tokens, align_scores = torchaudio.functional.forced_align(
                     log_probs_t.unsqueeze(0),
-                    targets_t,
+                    targets_t.unsqueeze(0),
                     blank=self._blank_id,
                 )
-                path = aligned_tokens.squeeze(0).tolist()
-                # Collapse contiguous non-blank spans corresponding to target_ids
-                spans: list[tuple[int, int]] = []
-                cur_start = 0
-                cur_tok = None
-                for t_idx, tok in enumerate(path):
-                    if tok != self._blank_id and tok != cur_tok:
-                        if cur_tok is not None:
-                            spans.append((cur_start, t_idx))
-                        cur_tok = tok
-                        cur_start = t_idx
-                if cur_tok is not None:
-                    spans.append((cur_start, len(path)))
+                spans = torchaudio.functional.merge_tokens(
+                    aligned_tokens[0], align_scores[0].exp(), blank=self._blank_id
+                )
 
                 if len(spans) == len(target_ids):
-                    t_cursor = 0
-                    for (word, expected_ph), tid in zip(word_phoneme_pairs, target_ids):
-                        start_f, end_f = spans[t_cursor]
-                        t_cursor += 1
-                        seg = log_probs[start_f:max(start_f + 1, end_f)]
-                        target_mean = float(np.mean(seg[:, tid]))
-                        other_mask = np.ones(seg.shape[1], dtype=bool)
+                    active_start_f = spans[0].start
+                    active_end_f = max(active_start_f + 1, spans[-1].end)
+                    for idx_s, ((word, expected_ph), sp) in enumerate(zip(word_phoneme_pairs, spans)):
+                        start_f = sp.start
+                        end_f = max(start_f + 1, sp.end)
+                        tid = sp.token
+                        seg = log_probs[start_f:end_f]
+                        lpp = float(np.mean(seg[:, tid]))
+                        other_mask = np.ones(vocab_size, dtype=bool)
                         other_mask[tid] = False
                         other_mask[self._blank_id] = False
-                        best_other = float(np.mean(np.max(seg[:, other_mask], axis=-1))) if np.any(other_mask) else target_mean
-                        gop = round(target_mean - best_other, 3)
+                        best_other = (
+                            float(np.mean(np.max(seg[:, other_mask], axis=-1)))
+                            if np.any(other_mask)
+                            else lpp
+                        )
+                        raw_gop = lpp - best_other
+                        raw_gops.append(raw_gop)
+                        lpps.append(lpp)
+                        align_probs.append(float(sp.score))
+                        ph_durs.append((end_f - start_f) * frame_duration)
+                        if idx_s > 0:
+                            gaps.append(max(0.0, (sp.start - spans[idx_s - 1].end) * frame_duration))
 
-                        # Dominant non-blank predicted phoneme
+                        gop = round(raw_gop, 3)
                         seg_no_blank = seg.copy()
                         seg_no_blank[:, self._blank_id] = -1e9
                         pred_id = int(np.argmax(np.mean(seg_no_blank, axis=0)))
@@ -367,6 +556,11 @@ class RealSpeechAssessor(ISpeechAssessor):
             except Exception as exc:
                 logger.debug("CTC forced_align fallback due to: %s", exc)
                 phonemes = []
+                raw_gops = []
+                lpps = []
+                align_probs = []
+                ph_durs = []
+                gaps = []
 
         # Uniform fallback if CTC alignment skipped or mismatched
         if not phonemes:
@@ -392,9 +586,87 @@ class RealSpeechAssessor(ISpeechAssessor):
                     )
                 )
 
-        gop_vals = [p.gop for p in phonemes]
-        mean_gop = float(np.mean(gop_vals)) if gop_vals else -2.0
-        std_gop = float(np.std(gop_vals)) if gop_vals else 0.0
+        if not raw_gops:
+            raw_gops = [-6.0]
+            lpps = [-6.0]
+            align_probs = [0.0]
+            ph_durs = [0.04]
+
+        gops_arr = np.asarray(raw_gops, dtype=np.float32)
+        lpps_arr = np.asarray(lpps, dtype=np.float32)
+        sorted_gops = np.sort(gops_arr)
+
+        gop_mean = float(np.mean(gops_arr))
+        gop_std = float(np.std(gops_arr))
+        gop_min = float(sorted_gops[0])
+        gop_p10, gop_p25, gop_p50, gop_p75 = [
+            float(x) for x in np.percentile(gops_arr, [10, 25, 50, 75])
+        ]
+        gop_worst3_mean = float(np.mean(sorted_gops[: min(3, len(sorted_gops))]))
+
+        lpp_mean = float(np.mean(lpps_arr))
+        lpp_std = float(np.std(lpps_arr))
+        lpp_p10 = float(np.percentile(lpps_arr, 10))
+        align_prob_mean = float(np.mean(align_probs))
+        align_prob_min = float(np.min(align_probs))
+
+        err_rate_08 = float(np.mean(gops_arr < -0.8))
+        err_rate_18 = float(np.mean(gops_arr < -1.8))
+        err_rate_30 = float(np.mean(gops_arr < -3.0))
+        err_rate_50 = float(np.mean(gops_arr < -5.0))
+
+        act_lp = log_probs[active_start_f:active_end_f]
+        act_p = np.exp(act_lp)
+        mean_frame_entropy = float(np.mean(-np.sum(act_p * act_lp, axis=-1))) if act_lp.size else 0.0
+        non_blank_ratio = float(np.mean(np.argmax(act_lp, axis=-1) != self._blank_id)) if act_lp.size else 0.0
+
+        active_dur_sec = max(0.05, (active_end_f - active_start_f) * frame_duration)
+        phonemes_per_sec = len(raw_gops) / active_dur_sec
+        pause_ratio = float(np.sum(gaps)) / active_dur_sec if gaps else 0.0
+        max_pause_sec = float(np.max(gaps)) if gaps else 0.0
+        long_pause_rate = float(sum(1 for g in gaps if g > 0.20)) / word_count
+        ph_dur_std = float(np.std(ph_durs))
+
+        frame_len = 320  # 20ms at 16kHz
+        n_wf_frames = max(1, len(trimmed) // frame_len)
+        wf_chunks = trimmed[: n_wf_frames * frame_len].reshape(n_wf_frames, frame_len)
+        rms_frames = np.sqrt(np.mean(wf_chunks ** 2, axis=1) + 1e-10)
+        rms_cv = float(np.std(rms_frames) / (np.mean(rms_frames) + 1e-6))
+
+        hyp_words = _normalize_words(transcript)
+        whisper_wer, _, _, _ = _edit_ops_rate(ref_words, hyp_words)
+        whisper_char_sim = difflib.SequenceMatcher(
+            None, " ".join(ref_words), " ".join(hyp_words)
+        ).ratio()
+        whisper_avg_logprob = (
+            float(np.mean([s.avg_logprob for s in seg_list])) if seg_list else -2.5
+        )
+        whisper_completeness = min(2.0, len(hyp_words) / word_count)
+
+        feats_40 = np.nan_to_num(
+            np.asarray(
+                [
+                    gop_mean, gop_std, gop_min, gop_p10, gop_p25, gop_p50, gop_p75, gop_worst3_mean,
+                    lpp_mean, lpp_std, lpp_p10,
+                    align_prob_mean, align_prob_min,
+                    err_rate_08, err_rate_18, err_rate_30, err_rate_50,
+                    neg_ctc_loss_per_ph, neg_ctc_loss_per_frame,
+                    per, sub_rate, del_rate, ins_rate,
+                    ph_seq_match, pred_target_len_ratio, mean_frame_entropy, non_blank_ratio,
+                    active_dur_sec, phonemes_per_sec, pause_ratio, max_pause_sec,
+                    long_pause_rate, ph_dur_std, rms_cv, word_count, target_ph_count,
+                    whisper_wer, whisper_char_sim, whisper_avg_logprob, whisper_completeness,
+                ],
+                dtype=np.float32,
+            ),
+            nan=0.0,
+            posinf=0.0,
+            neginf=0.0,
+        ).tolist()
+
+        phoneme_gops = [p.gop for p in phonemes]
+        mean_gop = float(np.mean(phoneme_gops)) if phoneme_gops else -2.0
+        std_gop = float(np.std(phoneme_gops)) if phoneme_gops else 0.0
         error_rate = float(sum(1 for p in phonemes if p.is_error) / max(1, len(phonemes)))
 
         accuracy = round(float(max(0.0, min(100.0, 100.0 + mean_gop * 18.0 - error_rate * 20.0))), 1)
@@ -406,18 +678,21 @@ class RealSpeechAssessor(ISpeechAssessor):
         prosody = round(min(100.0, max(0.0, 0.8 * accuracy + 18.0 - std_gop * 5.0)), 1)
 
         if self._gop_regressor is not None:
-            if hasattr(self._gop_regressor, "num_feature"):
-                n_feat = int(self._gop_regressor.num_feature())
-                is_trivial_tree = hasattr(self._gop_regressor, "num_trees") and int(self._gop_regressor.num_trees()) <= 1
-            else:
-                n_feat = int(getattr(self._gop_regressor, "n_features_in_", 7))
-                is_trivial_tree = False
+            booster = getattr(self._gop_regressor, "booster_", self._gop_regressor)
+            n_feat = (
+                int(booster.num_feature())
+                if hasattr(booster, "num_feature")
+                else int(getattr(self._gop_regressor, "n_features_in_", 40))
+            )
+            n_trees = int(booster.num_trees()) if hasattr(booster, "num_trees") else 2
+            is_trivial_tree = n_trees <= 1
 
             if is_trivial_tree:
-                # Uploaded single-leaf LightGBM stub: preserve calibrated GOP score instead of constant output
                 overall = round(0.45 * accuracy + 0.25 * fluency + 0.15 * completeness + 0.15 * prosody, 1)
             else:
-                if n_feat == 3:
+                if n_feat == 40:
+                    feat = [feats_40]
+                elif n_feat == 3:
                     feat = [[accuracy, len(words), mean_gop]]
                 elif n_feat == 4:
                     feat = [[mean_gop, std_gop, error_rate, len(words)]]

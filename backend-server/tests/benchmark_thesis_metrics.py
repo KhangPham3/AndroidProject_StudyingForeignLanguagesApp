@@ -86,8 +86,9 @@ def main() -> None:
     if lgbm_path.exists():
         with lgbm_path.open("rb") as fp:
             model = pickle.load(fp)
-        trees = model.num_trees() if hasattr(model, "num_trees") else "?"
-        feats = model.num_feature() if hasattr(model, "num_feature") else "?"
+        booster = getattr(model, "booster_", model)
+        trees = booster.num_trees() if hasattr(booster, "num_trees") else "?"
+        feats = booster.num_feature() if hasattr(booster, "num_feature") else getattr(model, "n_features_in_", "?")
         lgbm_info = f"{type(model).__name__} (trees={trees}, features={feats})"
 
     print("\n=== ENGLISH FOR EVERYONE — KPI BENCHMARK SUMMARY ===")
