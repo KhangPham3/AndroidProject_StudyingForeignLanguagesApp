@@ -1,38 +1,70 @@
 import pandas as pd
 import streamlit as st
 
-from api_client import api_request, require_lecturer_session
+from api_client import require_lecturer_session, safe_api_request
+from theme import apply_studio_theme, render_kpi_card
 
-st.set_page_config(page_title="Thống kê Độ lệch AI", page_icon="📊", layout="wide")
+st.set_page_config(page_title="Thống kê Độ lệch AI", layout="wide")
 require_lecturer_session()
 
-st.title("📊 Thống kê Độ lệch & Đồng thuận AI – Giảng viên")
+apply_studio_theme("Thống kê Độ lệch & Đồng thuận AI – Giảng viên")
 
-analytics_resp = api_request("GET", "/admin/analytics/agreement")
+analytics_resp = safe_api_request("GET", "/admin/analytics/agreement")
+if analytics_resp is None:
+    st.stop()
 if analytics_resp.status_code != 200:
     st.error(f"Không thể tải thống kê: {analytics_resp.text}")
     st.stop()
 
 stats = analytics_resp.json()
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Số bài đã duyệt", stats["total_approved"])
-c2.metric("MAE (|AI - GV|)", f"{stats['mean_absolute_error']:.2f}")
-c3.metric("Độ lệch có dấu (Bias)", f"{stats['mean_signed_bias']:+.2f}")
-c4.metric(
-    "Tỷ lệ đồng thuận (≤ 15đ)",
-    f"{stats['agreement_rate_percent']:.1f}%",
-    delta="Đạt mục tiêu ≥ 85%" if stats["agreement_rate_percent"] >= 85.0 else "Dưới ngưỡng 85%",
+c1.markdown(render_kpi_card("Bài đã duyệt", stats["total_approved"], "Co-Grading hoàn tất", "#2563EB"), unsafe_allow_html=True)
+c2.markdown(render_kpi_card("MAE (|AI - GV|)", f"{stats['mean_absolute_error']:.2f}", "Sai số tuyệt đối TB", "#0EA5E9"), unsafe_allow_html=True)
+c3.markdown(render_kpi_card("Độ lệch Bias", f"{stats['mean_signed_bias']:+.2f}", "AI trừ Giảng viên", "#F59E0B"), unsafe_allow_html=True)
+rate = stats["agreement_rate_percent"]
+c4.markdown(
+    render_kpi_card(
+        "Đồng thuận (<= 15đ)",
+        f"{rate:.1f}%",
+        "Đạt mục tiêu >= 85%" if rate >= 85.0 else "Dưới ngưỡng 85%",
+        "#10B981" if rate >= 85.0 else "#F43F5E",
+    ),
+    unsafe_allow_html=True,
 )
 
-subs_resp = api_request("GET", "/admin/submissions", params={"status": "ADMIN_APPROVED"})
-if subs_resp.status_code == 200 and subs_resp.json():
-    df = pd.DataFrame(subs_resp.json())
-    cols = ["submission_id", "ai_score", "lecturer_score", "final_score", "inter_rater_agreement", "approved_at"]
-    available_cols = [c for c in cols if c in df.columns]
-    st.subheader("Chi tiết các bài đã chấm song song")
-    st.dataframe(df[available_cols], use_container_width=True)
-    if "ai_score" in df.columns and "lecturer_score" in df.columns:
-        st.subheader("So sánh Điểm AI vs Điểm Giảng viên")
-        st.bar_chart(df[["ai_score", "lecturer_score"]])
+st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
+
+subs_resp = safe_api_request("GET", "/admin/submissions", params={"status": "ADMIN_APPROVED"})
+if subs_resp and subs_resp.status_code == 200 and subs_resp.json():
+    raw_df = pd.DataFrame(subs_resp.json())
+    display_df = pd.DataFrame(
+        {
+            "Mã bài": raw_df["submission_id"].astype(str).str.slice(0, 8),
+            "Điểm AI": raw_df["ai_score"],
+            "Điểm GV": raw_df["lecturer_score"],
+            "Điểm cuối": raw_df["final_score"],
+            "Độ lệch": raw_df["inter_rater_agreement"],
+        }
+    )
+
+    col_chart, col_table = st.columns([1.1, 1])
+    with col_chart:
+        with st.container(border=True):
+            st.markdown("**So sánh Điểm AI và Điểm Giảng viên**")
+            st.bar_chart(raw_df[["ai_score", "lecturer_score"]].rename(columns={"ai_score": "AI", "lecturer_score": "Giảng viên"}))
+
+    with col_table:
+        with st.container(border=True):
+            st.markdown("**Bảng đối chiếu chi tiết**")
+            st.dataframe(display_df, use_container_width=True, hide_index=True)
+            csv_bytes = display_df.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label="Xuất báo cáo CSV",
+                data=csv_bytes,
+                file_name="co_grading_agreement_report.csv",
+                mime="text/csv",
+                type="primary",
+                use_container_width=True,
+            )
 else:
     st.info("Chưa có bài nộp nào ở trạng thái ADMIN_APPROVED để vẽ biểu đồ.")

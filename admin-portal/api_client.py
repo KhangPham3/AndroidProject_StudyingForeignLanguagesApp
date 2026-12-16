@@ -26,7 +26,25 @@ def api_request(
     url = f"{get_api_base()}{path}"
     headers = auth_headers() if with_auth else {}
     with httpx.Client(timeout=15.0) as client:
-        return client.request(method, url, json=json, params=params, headers=headers)
+        resp = client.request(method, url, json=json, params=params, headers=headers)
+    if with_auth and resp.status_code == 401:
+        st.session_state.pop("access_token", None)
+        st.session_state.pop("user", None)
+    return resp
+
+
+def safe_api_request(
+    method: str,
+    path: str,
+    json: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    with_auth: bool = True,
+) -> httpx.Response | None:
+    try:
+        return api_request(method, path, json=json, params=params, with_auth=with_auth)
+    except httpx.RequestError as exc:
+        st.error(f"Không thể kết nối tới Backend API ({get_api_base()}): {exc}")
+        return None
 
 
 def require_lecturer_session() -> dict[str, Any]:

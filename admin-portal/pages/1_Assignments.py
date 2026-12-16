@@ -2,70 +2,161 @@ import json
 
 import streamlit as st
 
-from api_client import api_request, require_lecturer_session
+from api_client import require_lecturer_session, safe_api_request
+from theme import apply_studio_theme, render_skill_badge
 
-st.set_page_config(page_title="Quản lý Bài tập", page_icon="📚", layout="wide")
+st.set_page_config(page_title="Bài tập & Học liệu", layout="wide")
 require_lecturer_session()
 
-st.title("📚 Quản lý Ngân hàng Bài tập (4 Kỹ năng)")
+apply_studio_theme("Ngân hàng Bài tập & Học liệu IPA")
 
 SKILLS = ["SPEAKING", "LISTENING", "READING", "WRITING"]
+SKILL_REF_TEMPLATES = {
+    "SPEAKING": '{"expected_text": "I think this weather is wonderful.", "target_phonemes": ["θ", "ð"]}',
+    "LISTENING": '{"accepted_answers": ["Every morning I review my flashcards"]}',
+    "READING": '{"accepted_answers": ["spaced repetition"]}',
+    "WRITING": '{"topic": "Benefits of spaced repetition", "sample_essay": "", "min_words": 60, "max_words": 200}',
+}
 
-with st.expander("➕ Tạo bài tập mới", expanded=False):
-    with st.form("create_assignment_form"):
-        skill_type = st.selectbox("Kỹ năng", SKILLS)
-        title = st.text_input("Tiêu đề bài tập")
-        content_prompt = st.text_area("Đề bài / Nội dung")
-        media_url = st.text_input("Media URL (tùy chọn cho Nghe/Nói)")
-        ref_json_str = st.text_area(
-            "Đáp án mẫu / Rubric (JSON)",
-            value='{"accepted_answers": [], "topic": ""}',
-        )
-        create_btn = st.form_submit_button("Lưu bài tập")
+tab_assign, tab_items = st.tabs(["Bài tập 4 Kỹ năng", "Học liệu IPA"])
 
-    if create_btn:
-        try:
-            ref_dict = json.loads(ref_json_str) if ref_json_str.strip() else {}
-            resp = api_request(
-                "POST",
-                "/admin/assignments",
-                json={
-                    "skill_type": skill_type,
-                    "title": title,
-                    "content_prompt": content_prompt,
-                    "media_url": media_url or None,
-                    "reference_answers": ref_dict,
-                },
-            )
-            if resp.status_code == 201:
-                st.success("Đã tạo bài tập mới!")
-                st.rerun()
-            else:
-                st.error(f"Lỗi ({resp.status_code}): {resp.text}")
-        except json.JSONDecodeError:
-            st.error("Đáp án mẫu phải là JSON hợp lệ.")
+with tab_assign:
+    c_filter, c_add = st.columns([2, 1])
+    with c_filter:
+        filter_skill = st.selectbox("Kỹ năng", ["ALL", *SKILLS], label_visibility="collapsed")
+    with c_add:
+        with st.expander("Thêm bài tập mới", expanded=False):
+            with st.form("create_assignment_form"):
+                skill_type = st.selectbox("Kỹ năng", SKILLS)
+                title = st.text_input("Tiêu đề")
+                content_prompt = st.text_area("Đề bài")
+                media_url = st.text_input("Media URL (tùy chọn)")
+                ref_json_str = st.text_area("Đáp án / Rubric (JSON)", value=SKILL_REF_TEMPLATES["WRITING"])
+                if st.form_submit_button("Lưu bài tập", type="primary"):
+                    try:
+                        ref_dict = json.loads(ref_json_str) if ref_json_str.strip() else {}
+                        resp = safe_api_request(
+                            "POST",
+                            "/admin/assignments",
+                            json={
+                                "skill_type": skill_type,
+                                "title": title,
+                                "content_prompt": content_prompt,
+                                "media_url": media_url or None,
+                                "reference_answers": ref_dict,
+                            },
+                        )
+                        if resp and resp.status_code == 201:
+                            st.success("Đã tạo bài tập.")
+                            st.rerun()
+                        elif resp is not None:
+                            st.error(f"Lỗi ({resp.status_code}): {resp.text}")
+                    except json.JSONDecodeError:
+                        st.error("JSON không hợp lệ.")
 
-filter_skill = st.selectbox("Lọc theo kỹ năng", ["ALL", *SKILLS])
-params = {"skill_type": filter_skill} if filter_skill != "ALL" else None
-list_resp = api_request("GET", "/assignments", params=params)
+    params = {"skill_type": filter_skill} if filter_skill != "ALL" else None
+    list_resp = safe_api_request("GET", "/assignments", params=params)
 
-if list_resp.status_code != 200:
-    st.error(f"Không thể tải danh sách bài tập: {list_resp.text}")
-else:
-    assignments = list_resp.json()
-    st.write(f"Tổng số bài tập: **{len(assignments)}**")
-    for item in assignments:
-        with st.container(border=True):
-            cols = st.columns([5, 1])
-            with cols[0]:
-                st.markdown(f"**[{item['skill_type']}] {item['title']}**")
-                st.write(item["content_prompt"])
-                st.caption(f"ID: `{item['assignment_id']}` | Reference: `{json.dumps(item['reference_answers'], ensure_ascii=False)}`")
-            with cols[1]:
-                if st.button("Xóa", key=f"del_{item['assignment_id']}"):
-                    del_resp = api_request("DELETE", f"/admin/assignments/{item['assignment_id']}")
-                    if del_resp.status_code == 204:
-                        st.success("Đã xóa")
-                        st.rerun()
-                    else:
-                        st.error(del_resp.text)
+    if list_resp and list_resp.status_code == 200:
+        assignments = list_resp.json()
+        st.caption(f"Hiển thị {len(assignments)} bài tập")
+        for item in assignments:
+            with st.container(border=True):
+                cols = st.columns([5.5, 1])
+                with cols[0]:
+                    st.markdown(
+                        f"{render_skill_badge(item['skill_type'])} <span style='font-weight:600;font-size:1rem;margin-left:6px;'>{item['title']}</span>",
+                        unsafe_allow_html=True,
+                    )
+                    st.caption(item["content_prompt"])
+                with cols[1]:
+                    if st.button("Xóa", key=f"del_a_{item['assignment_id']}", use_container_width=True):
+                        del_resp = safe_api_request("DELETE", f"/admin/assignments/{item['assignment_id']}")
+                        if del_resp and del_resp.status_code == 204:
+                            st.rerun()
+                        elif del_resp is not None:
+                            st.error(del_resp.text)
+
+                with st.expander("Chỉnh sửa"):
+                    with st.form(f"edit_a_{item['assignment_id']}"):
+                        e_title = st.text_input("Tiêu đề", value=item["title"])
+                        e_prompt = st.text_area("Đề bài", value=item["content_prompt"])
+                        e_ref = st.text_area(
+                            "Đáp án / Rubric (JSON)",
+                            value=json.dumps(item["reference_answers"], ensure_ascii=False),
+                        )
+                        if st.form_submit_button("Cập nhật", type="primary"):
+                            try:
+                                ref_parsed = json.loads(e_ref) if e_ref.strip() else {}
+                                upd = safe_api_request(
+                                    "PUT",
+                                    f"/admin/assignments/{item['assignment_id']}",
+                                    json={
+                                        "title": e_title,
+                                        "content_prompt": e_prompt,
+                                        "reference_answers": ref_parsed,
+                                    },
+                                )
+                                if upd and upd.status_code == 200:
+                                    st.success("Đã cập nhật.")
+                                    st.rerun()
+                                elif upd is not None:
+                                    st.error(upd.text)
+                            except json.JSONDecodeError:
+                                st.error("JSON không hợp lệ.")
+    elif list_resp is not None:
+        st.error(f"Không thể tải bài tập: {list_resp.text}")
+
+with tab_items:
+    with st.expander("Thêm học liệu IPA mới", expanded=False):
+        with st.form("create_item_form"):
+            i_text = st.text_input("Câu / Từ tiếng Anh")
+            i_ipa = st.text_input("Phiên âm IPA (VD: /aɪ θɪŋk/)")
+            c_lv, c_tp = st.columns(2)
+            with c_lv:
+                i_level = st.selectbox("Trình độ", ["A1", "A2", "B1", "B2", "C1"])
+            with c_tp:
+                i_topic = st.text_input("Chủ đề", value="general")
+            i_audio = st.text_input("Audio URL (tùy chọn)")
+            if st.form_submit_button("Lưu học liệu", type="primary"):
+                resp = safe_api_request(
+                    "POST",
+                    "/admin/learning-items",
+                    json={
+                        "content_text": i_text,
+                        "ipa_transcription": i_ipa,
+                        "difficulty_level": i_level,
+                        "topic_tag": i_topic,
+                        "sample_audio_url": i_audio or None,
+                    },
+                )
+                if resp and resp.status_code == 201:
+                    st.success("Đã thêm học liệu.")
+                    st.rerun()
+                elif resp is not None:
+                    st.error(f"Lỗi ({resp.status_code}): {resp.text}")
+
+    items_resp = safe_api_request("GET", "/learning-items")
+    if items_resp and items_resp.status_code == 200:
+        items = items_resp.json()
+        st.caption(f"Tổng số {len(items)} thẻ học liệu IPA")
+        for li in items:
+            with st.container(border=True):
+                c1, c2 = st.columns([5.5, 1])
+                with c1:
+                    st.markdown(
+                        f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>{li['difficulty_level']}</span> "
+                        f"<span class='soft-pill' style='background:#EEF3FA;color:#64748B;margin-right:6px;'>{li['topic_tag']}</span>"
+                        f"<span style='font-weight:600;'>{li['content_text']}</span>",
+                        unsafe_allow_html=True,
+                    )
+                    st.caption(li["ipa_transcription"])
+                with c2:
+                    if st.button("Xóa", key=f"del_li_{li['item_id']}", use_container_width=True):
+                        d_resp = safe_api_request("DELETE", f"/admin/learning-items/{li['item_id']}")
+                        if d_resp and d_resp.status_code == 204:
+                            st.rerun()
+                        elif d_resp is not None:
+                            st.error(d_resp.text)
+    elif items_resp is not None:
+        st.error(f"Không thể tải học liệu: {items_resp.text}")
