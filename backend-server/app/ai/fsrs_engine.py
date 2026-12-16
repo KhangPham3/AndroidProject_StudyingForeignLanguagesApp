@@ -64,6 +64,7 @@ class FSRSv6Engine(IFSRSScheduler):
                 card.difficulty = float(max(1.0, min(10.0, difficulty)))
                 card.last_review = last_review_at
                 card.state = State.Review
+                card.step = None
             rating_map = {
                 1: Rating.Again,
                 2: Rating.Hard,

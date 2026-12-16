@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from rapidfuzz import fuzz
@@ -45,6 +46,56 @@ def _grade_gap_fill_rapidfuzz(student_answer: str, reference_answers: dict[str, 
     )
 
 
+def compute_calibrated_writing_score(
+    student_answer: str,
+    semantic_similarity: float,
+    grammar_issues: list[dict[str, Any]],
+    reference_answers: dict[str, Any],
+    aes_norm: float | None = None,
+) -> tuple[float, dict[str, Any]]:
+    """Compute calibrated Writing rubric score (0..100) from semantics, grammar, lexicon, and length."""
+    tokens = re.findall(r"[A-Za-z']+", student_answer.lower())
+    word_count = len(tokens)
+    unique_ratio = (len(set(tokens)) / word_count) if word_count > 0 else 0.0
+
+    min_words = int(reference_answers.get("min_words", 60))
+    max_words = int(reference_answers.get("max_words", 200))
+    if word_count <= 0:
+        length_score = 0.0
+    elif word_count < min_words:
+        length_score = max(20.0, (word_count / max(1, min_words)) * 85.0)
+    elif word_count <= max_words:
+        length_score = 95.0
+    else:
+        over = word_count - max_words
+        length_score = max(70.0, 95.0 - over * 0.15)
+
+    lexical_score = min(100.0, (unique_ratio / 0.58) * 90.0) if word_count >= 10 else 45.0
+    semantic_score = max(0.0, min(100.0, ((semantic_similarity + 1.0) / 2.0 if semantic_similarity < 0 else semantic_similarity) * 100.0))
+
+    # Normalize grammar penalty relative to essay length
+    error_density = (len(grammar_issues) / max(1.0, word_count / 25.0))
+    grammar_penalty = min(30.0, round(len(grammar_issues) * 2.5 + error_density * 1.5, 2))
+    grammar_score = max(0.0, 100.0 - grammar_penalty * 2.2)
+
+    if aes_norm is not None:
+        raw_score = 0.35 * aes_norm + 0.30 * semantic_score + 0.20 * grammar_score + 0.15 * (0.5 * lexical_score + 0.5 * length_score)
+    else:
+        raw_score = 0.45 * semantic_score + 0.30 * grammar_score + 0.15 * length_score + 0.10 * lexical_score
+
+    final_score = round(max(0.0, min(100.0, raw_score)), 1)
+    breakdown = {
+        "word_count": word_count,
+        "lexical_diversity": round(unique_ratio, 3),
+        "semantic_score": round(semantic_score, 1),
+        "grammar_score": round(grammar_score, 1),
+        "length_score": round(length_score, 1),
+        "lexical_score": round(lexical_score, 1),
+        "grammar_penalty": grammar_penalty,
+    }
+    return final_score, breakdown
+
+
 class MockNLPGrader(INLPGrader):
     """Fast local grader using RapidFuzz for Reading/Listening and heuristic AES for Writing."""
 
@@ -61,11 +112,10 @@ class MockNLPGrader(INLPGrader):
             return _grade_gap_fill_rapidfuzz(student_answer, reference_answers)
 
         if skill_type == SkillType.WRITING:
-            words = student_answer.strip().split()
-            word_count = len(words)
             grammar_issues: list[dict[str, Any]] = []
-            if "teh " in student_answer.lower():
-                offset = student_answer.lower().index("teh ")
+            lowered = student_answer.lower()
+            if "teh " in lowered:
+                offset = lowered.index("teh ")
                 grammar_issues.append(
                     {
                         "message": "Possible spelling mistake found.",
@@ -74,22 +124,24 @@ class MockNLPGrader(INLPGrader):
                         "replacements": ["the"],
                     }
                 )
-            if word_count < 10:
-                score = max(35.0, word_count * 6.0)
-            else:
-                score = min(94.0, 68.0 + min(26.0, word_count * 0.6) - len(grammar_issues) * 5.0)
+            score, breakdown = compute_calibrated_writing_score(
+                student_answer=student_answer,
+                semantic_similarity=0.84,
+                grammar_issues=grammar_issues,
+                reference_answers=reference_answers,
+            )
             return NLPGradingResult(
-                score=round(score, 1),
+                score=score,
                 feedback={
                     "method": "mock_aes_writing",
-                    "word_count": word_count,
+                    "word_count": breakdown["word_count"],
                     "semantic_similarity": 0.84,
                     "grammar_issues": grammar_issues,
-                    "summary": "Evaluated coherence, vocabulary breadth, and grammar.",
+                    "grammar_penalty": breakdown["grammar_penalty"],
+                    "rubric_breakdown": breakdown,
                 },
             )
 
-        # Speaking fallback when submitted via async REST assignment
         return NLPGradingResult(
             score=85.0,
             feedback={"method": "mock_speaking_assignment", "note": "Audio queued/evaluated"},
@@ -97,7 +149,7 @@ class MockNLPGrader(INLPGrader):
 
 
 class RealNLPGrader(INLPGrader):
-    """Production NLP Grader: RapidFuzz + Sentence-Transformers + LanguageTool + DeBERTa-v3-small."""
+    """Production NLP Grader: RapidFuzz + Sentence-Transformers + LanguageTool + Calibrated Rubric/DeBERTa."""
 
     def __init__(self) -> None:
         self._embedder = None
@@ -109,21 +161,25 @@ class RealNLPGrader(INLPGrader):
     def load(self) -> None:
         from sentence_transformers import SentenceTransformer  # type: ignore
         import language_tool_python  # type: ignore
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer  # type: ignore
 
         logger.info("Loading SentenceTransformer (%s)...", self._settings.SENTENCE_TRANSFORMER_MODEL)
-        self._embedder = SentenceTransformer(self._settings.SENTENCE_TRANSFORMER_MODEL)
+        self._embedder = SentenceTransformer(
+            self._settings.SENTENCE_TRANSFORMER_MODEL,
+            device=self._settings.AI_DEVICE,
+        )
 
         logger.info("Loading LanguageTool (en-US)...")
         self._lang_tool = language_tool_python.LanguageTool("en-US")
 
-        logger.info("Loading DeBERTa AES (%s)...", self._settings.DEBERTA_MODEL_NAME)
-        self._deberta_tokenizer = AutoTokenizer.from_pretrained(self._settings.DEBERTA_MODEL_NAME)
-        self._deberta_model = AutoModelForSequenceClassification.from_pretrained(
-            self._settings.DEBERTA_MODEL_NAME,
-            num_labels=1,
-        )
-        self._deberta_model.eval()
+        if self._settings.ENABLE_DEBERTA_AES and self._settings.DEBERTA_AES_CHECKPOINT:
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer  # type: ignore
+
+            logger.info("Loading fine-tuned DeBERTa AES (%s)...", self._settings.DEBERTA_AES_CHECKPOINT)
+            self._deberta_tokenizer = AutoTokenizer.from_pretrained(self._settings.DEBERTA_AES_CHECKPOINT)
+            self._deberta_model = AutoModelForSequenceClassification.from_pretrained(
+                self._settings.DEBERTA_AES_CHECKPOINT,
+            ).to(self._settings.AI_DEVICE)
+            self._deberta_model.eval()
 
     def grade(
         self,
@@ -138,45 +194,56 @@ class RealNLPGrader(INLPGrader):
             import numpy as np
             import torch
 
-            if self._lang_tool is None or self._embedder is None or self._deberta_model is None:
+            if self._lang_tool is None or self._embedder is None:
                 raise RuntimeError("NLP models not loaded.")
 
             matches = self._lang_tool.check(student_answer)
             grammar_issues = [
                 {
                     "message": m.message,
-                    "offset": m.offset,
-                    "length": m.errorLength,
-                    "replacements": m.replacements[:3],
+                    "offset": int(m.offset),
+                    "length": int(getattr(m, "errorLength", getattr(m, "error_length", 0))),
+                    "replacements": list(m.replacements[:3]),
                 }
                 for m in matches
             ]
 
             prompt_ref = str(reference_answers.get("sample_essay") or reference_answers.get("topic") or "")
-            semantic_sim = 0.75
+            semantic_sim = 0.78
             if prompt_ref:
-                embs = self._embedder.encode([student_answer, prompt_ref], normalize_embeddings=True)
+                with torch.no_grad():
+                    embs = self._embedder.encode([student_answer, prompt_ref], normalize_embeddings=True)
                 semantic_sim = float(np.dot(embs[0], embs[1]))
 
-            enc = self._deberta_tokenizer(
-                student_answer,
-                truncation=True,
-                max_length=512,
-                return_tensors="pt",
+            aes_norm: float | None = None
+            if self._deberta_model is not None and self._deberta_tokenizer is not None:
+                enc = self._deberta_tokenizer(
+                    student_answer,
+                    truncation=True,
+                    max_length=512,
+                    return_tensors="pt",
+                )
+                with torch.no_grad():
+                    raw_logit = float(self._deberta_model(**{k: v.to(self._settings.AI_DEVICE) for k, v in enc.items()}).logits.squeeze().item())
+                aes_norm = 100.0 / (1.0 + float(np.exp(-raw_logit)))
+
+            final_score, breakdown = compute_calibrated_writing_score(
+                student_answer=student_answer,
+                semantic_similarity=semantic_sim,
+                grammar_issues=grammar_issues,
+                reference_answers=reference_answers,
+                aes_norm=aes_norm,
             )
-            with torch.no_grad():
-                raw_logit = float(self._deberta_model(**enc).logits.squeeze().item())
-            aes_norm = 100.0 / (1.0 + float(np.exp(-raw_logit)))
-            grammar_penalty = min(25.0, len(grammar_issues) * 2.5)
-            final_score = max(0.0, min(100.0, 0.55 * aes_norm + 0.45 * (semantic_sim * 100.0) - grammar_penalty))
 
             return NLPGradingResult(
-                score=round(final_score, 1),
+                score=final_score,
                 feedback={
-                    "method": "deberta_minilm_languagetool",
+                    "method": "deberta_aes_calibrated" if aes_norm is not None else "minilm_languagetool_rubric",
+                    "word_count": breakdown["word_count"],
                     "semantic_similarity": round(semantic_sim, 4),
                     "grammar_issues": grammar_issues,
-                    "grammar_penalty": grammar_penalty,
+                    "grammar_penalty": breakdown["grammar_penalty"],
+                    "rubric_breakdown": breakdown,
                 },
             )
 

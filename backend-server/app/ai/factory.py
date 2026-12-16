@@ -6,33 +6,33 @@ from app.core.config import get_settings
 
 
 class AIEngineRegistry:
-    """Singleton registry holding preloaded AI engines (initialized once on Lifespan)."""
+    """Singleton registry holding preloaded AI engines (initialized once on Lifespan/Worker)."""
 
     def __init__(self) -> None:
         self.speech_assessor: ISpeechAssessor | None = None
         self.nlp_grader: INLPGrader | None = None
         self.fsrs_scheduler: IFSRSScheduler = FSRSv6Engine()
-        self._initialized = False
+        self._speech_initialized = False
+        self._nlp_initialized = False
 
-    def init_engines(self) -> None:
-        if self._initialized:
-            return
+    def init_engines(self, load_speech: bool = True, load_nlp: bool = True) -> None:
         settings = get_settings()
-        if settings.USE_MOCK_AI:
-            self.speech_assessor = MockSpeechAssessor()
-            self.nlp_grader = MockNLPGrader()
-        else:
-            self.speech_assessor = RealSpeechAssessor()
-            self.nlp_grader = RealNLPGrader()
 
-        self.speech_assessor.load()
-        self.nlp_grader.load()
-        self._initialized = True
+        if load_speech and not self._speech_initialized:
+            self.speech_assessor = MockSpeechAssessor() if settings.USE_MOCK_AI else RealSpeechAssessor()
+            self.speech_assessor.load()
+            self._speech_initialized = True
+
+        if load_nlp and not self._nlp_initialized:
+            self.nlp_grader = MockNLPGrader() if settings.USE_MOCK_AI else RealNLPGrader()
+            self.nlp_grader.load()
+            self._nlp_initialized = True
 
     def reset(self) -> None:
         self.speech_assessor = None
         self.nlp_grader = None
-        self._initialized = False
+        self._speech_initialized = False
+        self._nlp_initialized = False
 
 
 ai_registry = AIEngineRegistry()

@@ -52,8 +52,17 @@ class ISpeechAssessor(ABC):
     def load(self) -> None:
         """Load models into memory once during application startup."""
 
+    def create_stream_state(self) -> dict[str, Any]:
+        """Create per-connection mutable streaming state (thread-safe across concurrent clients)."""
+        return {"pcm": bytearray(), "speech_frames": 0, "last_partial_bytes": 0}
+
     @abstractmethod
-    def process_chunk(self, pcm_chunk: bytes, expected_text: str) -> str | None:
+    def process_chunk(
+        self,
+        pcm_chunk: bytes,
+        expected_text: str,
+        stream_state: dict[str, Any] | None = None,
+    ) -> str | None:
         """Process a 30ms PCM chunk (960 bytes) and return partial transcript if available."""
 
     @abstractmethod
