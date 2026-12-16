@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-os.environ["USE_MOCK_AI"] = "true"
+os.environ.setdefault("USE_MOCK_AI", "true")
 os.environ["CELERY_TASK_ALWAYS_EAGER"] = "true"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-for-pytest-only-do-not-use-in-prod"
 
@@ -23,6 +23,7 @@ import app.workers.tasks as worker_tasks  # noqa: E402
 @pytest.fixture
 async def test_env(tmp_path: Path):
     """Create isolated SQLite async + sync DB engines per test."""
+    os.environ["USE_MOCK_AI"] = "true"
     get_settings.cache_clear()
     db_file = tmp_path / "test_ailang.db"
     async_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"

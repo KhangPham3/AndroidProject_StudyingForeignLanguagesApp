@@ -74,6 +74,10 @@ async def test_auth_register_login_fcm_and_rbac(client: AsyncClient):
     token = login_data["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
+    me_resp = await client.get("/api/v1/auth/me", headers=headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["email"] == "learner1@dnc.edu.vn"
+
     fcm_resp = await client.put(
         "/api/v1/users/fcm-token",
         headers=headers,
@@ -245,10 +249,97 @@ async def test_assignments_submission_202_and_cograding_flow(client: AsyncClient
 
 
 @pytest.mark.asyncio
+async def test_learning_items_crud_and_offline_submission_sync(client: AsyncClient, test_env):
+    _, session_maker = test_env
+    await _seed_user(session_maker, "lec_items@dnc.edu.vn", UserRole.LECTURER)
+    await _seed_user(session_maker, "lrn_items@dnc.edu.vn", UserRole.LEARNER)
+
+    lec_headers = {"Authorization": f"Bearer {(await _login(client, 'lec_items@dnc.edu.vn'))['access_token']}"}
+    lrn_headers = {"Authorization": f"Bearer {(await _login(client, 'lrn_items@dnc.edu.vn'))['access_token']}"}
+
+    # Learner forbidden to create learning items
+    assert (
+        await client.post(
+            "/api/v1/admin/learning-items",
+            headers=lrn_headers,
+            json={"content_text": "Test", "ipa_transcription": "/tɛst/"},
+        )
+    ).status_code == 403
+
+    # Lecturer creates, updates, lists, and deletes a learning item
+    create_item = await client.post(
+        "/api/v1/admin/learning-items",
+        headers=lec_headers,
+        json={
+            "content_text": "Weather forecast",
+            "ipa_transcription": "/ˈwɛðər ˈfɔrkæst/",
+            "difficulty_level": "A2",
+            "topic_tag": "weather",
+        },
+    )
+    assert create_item.status_code == 201
+    item_id = create_item.json()["item_id"]
+
+    upd_item = await client.put(
+        f"/api/v1/admin/learning-items/{item_id}",
+        headers=lec_headers,
+        json={"difficulty_level": "B1"},
+    )
+    assert upd_item.status_code == 200
+    assert upd_item.json()["difficulty_level"] == "B1"
+
+    list_items = await client.get("/api/v1/learning-items?difficulty_level=B1", headers=lrn_headers)
+    assert list_items.status_code == 200
+    assert len(list_items.json()) == 1
+
+    # Offline draft submission synced via /sync/batch triggers grading task
+    assign_resp = await client.post(
+        "/api/v1/admin/assignments",
+        headers=lec_headers,
+        json={
+            "skill_type": "READING",
+            "title": "Offline Reading Sync",
+            "content_prompt": "Type: weather",
+            "reference_answers": {"accepted_answers": ["weather"]},
+        },
+    )
+    assert assign_resp.status_code == 201
+    assign_id = assign_resp.json()["assignment_id"]
+
+    offline_sub_id = str(uuid.uuid4())
+    sync_resp = await client.post(
+        "/api/v1/sync/batch",
+        headers=lrn_headers,
+        json={
+            "review_logs": [],
+            "submissions": [
+                {
+                    "submission_id": offline_sub_id,
+                    "assignment_id": assign_id,
+                    "student_answer": "weather",
+                    "submitted_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ],
+        },
+    )
+    assert sync_resp.status_code == 200
+    assert offline_sub_id in sync_resp.json()["synced_submission_ids"]
+
+    my_subs = await client.get("/api/v1/submissions/me", headers=lrn_headers)
+    assert my_subs.status_code == 200
+    synced_sub = next(s for s in my_subs.json() if s["submission_id"] == offline_sub_id)
+    assert synced_sub["status"] == "AI_PROCESSED"
+    assert synced_sub["ai_score"] == 100.0
+
+    del_item = await client.delete(f"/api/v1/admin/learning-items/{item_id}", headers=lec_headers)
+    assert del_item.status_code == 204
+
+
+@pytest.mark.asyncio
 async def test_speech_websocket_realtime(test_env, sync_test_client):
     _, session_maker = test_env
     await _seed_user(session_maker, "speaker@dnc.edu.vn", UserRole.LEARNER)
-    item = await _seed_learning_item(session_maker, text="think thank", ipa="θ ɪ ŋ k")
+    item = await _seed_learning_item(session_maker, text="I think this weather is wonderful.", ipa="/aɪ θɪŋk ðɪs ˈwɛðər ɪz ˈwʌndərfəl/")
 
     login = sync_test_client.post(
         "/api/v1/auth/login",
@@ -271,6 +362,59 @@ async def test_speech_websocket_realtime(test_env, sync_test_client):
         assert final_msg["type"] == "final"
         assert "scores" in final_msg
         assert final_msg["scores"]["overall"] > 0
-        assert len(final_msg["phonemes"]) == 2
-        assert final_msg["phonemes"][0]["color"] in ("GREEN", "YELLOW", "RED")
+        colors = {p["color"] for p in final_msg["phonemes"]}
+        assert {"GREEN", "YELLOW", "RED"}.issubset(colors)
         assert final_msg["next_due_date"] is not None
+
+
+@pytest.mark.asyncio
+async def test_speaking_assignment_websocket_creates_cograding_submission(client: AsyncClient, test_env, sync_test_client):
+    _, session_maker = test_env
+    await _seed_user(session_maker, "lec_speak@dnc.edu.vn", UserRole.LECTURER)
+    await _seed_user(session_maker, "lrn_speak@dnc.edu.vn", UserRole.LEARNER)
+
+    lec_headers = {"Authorization": f"Bearer {(await _login(client, 'lec_speak@dnc.edu.vn'))['access_token']}"}
+    lrn_token = sync_test_client.post(
+        "/api/v1/auth/login",
+        json={"email": "lrn_speak@dnc.edu.vn", "password": "Secret123!"},
+    ).json()["access_token"]
+    lrn_headers = {"Authorization": f"Bearer {lrn_token}"}
+
+    assign_resp = await client.post(
+        "/api/v1/admin/assignments",
+        headers=lec_headers,
+        json={
+            "skill_type": "SPEAKING",
+            "title": "Speaking: Dental Fricatives",
+            "content_prompt": "Read aloud: I think this weather is wonderful.",
+            "reference_answers": {"expected_text": "I think this weather is wonderful."},
+        },
+    )
+    assert assign_resp.status_code == 201
+    assign_id = assign_resp.json()["assignment_id"]
+
+    chunk_30ms = b"\x00" * 960
+    with sync_test_client.websocket_connect(f"/ws/v1/speech/assess-assignment/{assign_id}?token={lrn_token}") as ws:
+        ws.send_bytes(chunk_30ms)
+        partial_msg = ws.receive_json()
+        assert partial_msg["type"] == "partial"
+
+        ws.send_bytes(chunk_30ms)
+        ws.send_json({"action": "END_OF_STREAM"})
+        final_msg = ws.receive_json()
+
+        assert final_msg["type"] == "final"
+        assert final_msg["submission_id"]
+        assert final_msg["assessment_id"]
+        assert final_msg["next_due_date"] is None
+        sub_id = final_msg["submission_id"]
+
+    my_subs = await client.get("/api/v1/submissions/me", headers=lrn_headers)
+    assert my_subs.status_code == 200
+    matched_me = next(s for s in my_subs.json() if s["submission_id"] == sub_id)
+    assert matched_me["status"] == "AI_PROCESSED"
+    assert matched_me["ai_feedback"]["method"] == "speech_gop"
+
+    queue_resp = await client.get("/api/v1/admin/submissions?status=AI_PROCESSED", headers=lec_headers)
+    assert queue_resp.status_code == 200
+    assert any(s["submission_id"] == sub_id and s["ai_feedback"]["method"] == "speech_gop" for s in queue_resp.json())

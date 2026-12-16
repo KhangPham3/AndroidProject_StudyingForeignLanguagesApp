@@ -26,6 +26,30 @@ def test_fsrs_v6_progression():
     assert res2.stability >= res1.stability
 
 
+def test_fsrs_14_day_simulation_and_lapse():
+    engine = FSRSv6Engine()
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    d, s, weights = 5.0, 1.0, None
+    last_review = None
+
+    # Simulate 14-day schedule with Good/Easy reviews then an Again lapse
+    for rating in [3, 3, 4]:
+        res = engine.review(d, s, last_review, now, rating=rating, weights=weights)
+        assert len(res.weights) == 21
+        assert 0.0 <= res.retrievability <= 1.0
+        assert res.due_date > now
+        d, s, weights = res.difficulty, res.stability, res.weights
+        last_review = now
+        now = res.due_date
+
+    stable_before_lapse = s
+    lapse_res = engine.review(d, s, last_review, last_review + timedelta(days=2), rating=1, weights=weights)
+    assert lapse_res.stability <= stable_before_lapse
+    assert 1.0 <= lapse_res.difficulty <= 10.0
+    # Retrievability decays monotonically as elapsed_days increases
+    assert compute_retrievability(1.0, 5.0) > compute_retrievability(5.0, 5.0) > compute_retrievability(14.0, 5.0)
+
+
 def test_gop_color_classification():
     assert classify_gop_color(-0.3) == ("GREEN", False)
     assert classify_gop_color(-1.2) == ("YELLOW", False)
@@ -60,3 +84,19 @@ def test_rapidfuzz_90_percent_threshold():
     )
     assert wrong.score < 90.0
     assert wrong.feedback["is_correct"] is False
+
+
+def test_calibrated_writing_rubric_scoring():
+    grader = MockNLPGrader()
+    grader.load()
+    good_essay = (
+        "Spaced repetition is a proven learning strategy that schedules vocabulary reviews right before forgetting. "
+        "When learners practice regularly, memory stability increases and recall becomes effortless during daily speaking and writing tasks. "
+        "Combining this schedule with real-time pronunciation diagnostics helps students fix phoneme errors early and build lasting confidence."
+    )
+    bad_essay = "teh cat"
+    res_good = grader.grade(SkillType.WRITING, good_essay, {"min_words": 40, "max_words": 200})
+    res_bad = grader.grade(SkillType.WRITING, bad_essay, {"min_words": 40, "max_words": 200})
+    assert res_good.score > res_bad.score
+    assert len(res_bad.feedback["grammar_issues"]) >= 1
+    assert res_bad.feedback["grammar_issues"][0]["offset"] == 0
