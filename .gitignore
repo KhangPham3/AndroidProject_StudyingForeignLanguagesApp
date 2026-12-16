@@ -3,7 +3,13 @@
 *.env.local
 firebase-credentials.json
 google-services.json
+android-client/app/google-services.json
 local.properties
+
+# Local Databases
+*.db
+*.sqlite
+*.sqlite3
 
 # Python
 __pycache__/
@@ -34,6 +40,8 @@ backend-server/models_weights/*.safetensors
 !backend-server/models_weights/.gitkeep
 
 # Android / Gradle / IntelliJ
+.idea/
+*.iml
 android-client/.gradle/
 android-client/build/
 android-client/app/build/

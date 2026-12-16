@@ -1,0 +1,62 @@
+# Antigravity Workspace Ignore (Keep Agent context lean & avoid binary/heavy assets)
+
+# Heavy AI Weights, Datasets & Audio
+*.pkl
+*.bin
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.h5
+*.wav
+*.mp3
+*.flac
+*.pcm
+speechocean762/
+datasets/
+backend-server/models_weights/*.pkl
+backend-server/models_weights/*.bin
+backend-server/models_weights/*.pt
+backend-server/models_weights/*.onnx
+backend-server/models_weights/*.safetensors
+
+# Android Build, Gradle Caches & Binaries
+android-client/.gradle/
+android-client/build/
+android-client/app/build/
+android-client/.cxx/
+android-client/gradle/wrapper/gradle-wrapper.jar
+*.apk
+*.aab
+*.dex
+*.jar
+*.jks
+*.keystore
+
+# Python Caches & Virtual Environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE, OS, Logs & Rendered Images
+.idea/
+.git/
+docs/uml/png/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
+Thumbs.db
+
+# Secrets (Never read or index)
+.env
+*.env.local
+firebase-credentials.json
+google-services.json
+android-client/app/google-services.json
