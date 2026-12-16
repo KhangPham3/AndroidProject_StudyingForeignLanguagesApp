@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models.enums import SubmissionStatus, UserRole
-from app.models.models import Assignment, Submission, User
+from app.models.models import Assignment, LearningItem, Submission, User
 from app.schemas.assignment import (
     AgreementAnalyticsOut,
     ApproveSubmissionRequest,
@@ -17,9 +17,66 @@ from app.schemas.assignment import (
     SubmissionOut,
 )
 from app.schemas.auth import UserAdminUpdateRequest, UserOut
+from app.schemas.study import LearningItemCreate, LearningItemOut, LearningItemUpdate
 from app.services.co_grading_service import approve_submission, compute_agreement_analytics
 
 router = APIRouter(prefix="/admin", tags=["Admin & Lecturer Co-Grading"])
+
+
+@router.post("/learning-items", response_model=LearningItemOut, status_code=status.HTTP_201_CREATED)
+async def create_learning_item(
+    payload: LearningItemCreate,
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> LearningItem:
+    """Create a new pronunciation/vocabulary learning item (LECTURER or ADMIN)."""
+    item = LearningItem(
+        content_text=payload.content_text,
+        ipa_transcription=payload.ipa_transcription,
+        sample_audio_url=payload.sample_audio_url,
+        difficulty_level=payload.difficulty_level,
+        topic_tag=payload.topic_tag,
+    )
+    db.add(item)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.put("/learning-items/{item_id}", response_model=LearningItemOut)
+async def update_learning_item(
+    item_id: UUID,
+    payload: LearningItemUpdate,
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> LearningItem:
+    """Update an existing learning item (LECTURER or ADMIN)."""
+    res = await db.execute(select(LearningItem).where(LearningItem.item_id == item_id))
+    item = res.scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Learning item not found")
+
+    for field_name, value in payload.model_dump(exclude_unset=True).items():
+        setattr(item, field_name, value)
+
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+@router.delete("/learning-items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_learning_item(
+    item_id: UUID,
+    _: User = Depends(require_roles(UserRole.LECTURER)),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Delete a learning item (LECTURER or ADMIN)."""
+    res = await db.execute(select(LearningItem).where(LearningItem.item_id == item_id))
+    item = res.scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Learning item not found")
+    await db.delete(item)
+    await db.commit()
 
 
 @router.post("/assignments", response_model=AssignmentOut, status_code=status.HTTP_201_CREATED)

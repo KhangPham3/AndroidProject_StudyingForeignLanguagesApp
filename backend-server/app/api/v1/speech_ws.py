@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -8,10 +9,89 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.factory import ai_registry
 from app.core.database import get_db
 from app.core.security import decode_access_token
-from app.models.models import LearningItem, PhonemeDiagnostic, SpeechAssessment, User
+from app.models.enums import SkillType, SubmissionStatus
+from app.models.models import Assignment, LearningItem, PhonemeDiagnostic, SpeechAssessment, Submission, User
 from app.services.fsrs_service import record_review
 
 router = APIRouter(tags=["Speech WebSocket"])
+
+# Cap buffered PCM 16-bit 16kHz mono stream at 30 seconds (32,000 bytes/sec * 30s)
+MAX_PCM_BUFFER_BYTES = 960_000
+
+
+async def _authenticate_ws_user(websocket: WebSocket, token: str, db: AsyncSession) -> User | None:
+    """Validate JWT query token and return active User or close WebSocket."""
+    try:
+        payload = decode_access_token(token)
+        user_id = uuid.UUID(payload["sub"])
+    except (ValueError, KeyError):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+
+    user_res = await db.execute(select(User).where(User.user_id == user_id))
+    user = user_res.scalar_one_or_none()
+    if user is None or not user.is_active:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+    return user
+
+
+async def _stream_pcm_until_end(
+    websocket: WebSocket,
+    expected_text: str,
+) -> tuple[bytes, str] | None:
+    """Stream PCM chunks, push partial transcripts, and return (pcm_bytes, last_partial) on END_OF_STREAM."""
+    await websocket.accept()
+    ai_registry.init_engines(load_speech=True, load_nlp=False)
+    assessor = ai_registry.speech_assessor
+    assert assessor is not None
+
+    audio_buffer = bytearray()
+    stream_state = assessor.create_stream_state()
+    last_partial = ""
+
+    while True:
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            return None
+
+        if message.get("bytes") is not None:
+            chunk = message["bytes"]
+            if len(audio_buffer) + len(chunk) <= MAX_PCM_BUFFER_BYTES:
+                audio_buffer.extend(chunk)
+            partial = await asyncio.to_thread(
+                assessor.process_chunk,
+                chunk,
+                expected_text,
+                stream_state,
+            )
+            if partial is not None and partial != last_partial:
+                last_partial = partial
+                await websocket.send_json({"type": "partial", "text": partial})
+
+        elif message.get("text") is not None:
+            try:
+                ctrl = json.loads(message["text"])
+            except json.JSONDecodeError:
+                ctrl = {}
+            if ctrl.get("action") == "END_OF_STREAM":
+                return bytes(audio_buffer), last_partial
+
+
+def _serialize_phonemes(result) -> list[dict]:
+    return [
+        {
+            "word": ph.word,
+            "expected": ph.expected,
+            "actual": ph.actual,
+            "gop": ph.gop,
+            "start_ts": ph.start_ts,
+            "end_ts": ph.end_ts,
+            "color": ph.color,
+            "is_error": ph.is_error,
+        }
+        for ph in result.phonemes
+    ]
 
 
 @router.websocket("/ws/v1/speech/assess/{item_id}")
@@ -21,18 +101,9 @@ async def speech_assess_ws(
     token: str = Query(...),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Real-time PCM 16-bit Mono 16kHz (30ms / 960B chunks) pronunciation assessment."""
-    try:
-        payload = decode_access_token(token)
-        user_id = uuid.UUID(payload["sub"])
-    except (ValueError, KeyError):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
-    user_res = await db.execute(select(User).where(User.user_id == user_id))
-    user = user_res.scalar_one_or_none()
-    if user is None or not user.is_active:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    """Real-time PCM 16-bit Mono 16kHz (30ms / 960B chunks) pronunciation assessment for FSRS flashcards."""
+    user = await _authenticate_ws_user(websocket, token, db)
+    if user is None:
         return
 
     item_res = await db.execute(select(LearningItem).where(LearningItem.item_id == item_id))
@@ -41,103 +112,186 @@ async def speech_assess_ws(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await websocket.accept()
-    ai_registry.init_engines()
-    assessor = ai_registry.speech_assessor
-    assert assessor is not None
+    try:
+        stream_out = await _stream_pcm_until_end(websocket, learning_item.content_text)
+        if stream_out is None:
+            return
+        pcm_bytes, _last_partial = stream_out
 
-    audio_buffer = bytearray()
-    last_partial = ""
+        assessor = ai_registry.speech_assessor
+        assert assessor is not None
+        result = await asyncio.to_thread(
+            assessor.assess_utterance,
+            pcm_bytes,
+            learning_item.content_text,
+            learning_item.ipa_transcription,
+        )
+
+        assessment = SpeechAssessment(
+            user_id=user.user_id,
+            item_id=learning_item.item_id,
+            accuracy_score=result.accuracy,
+            fluency_score=result.fluency,
+            completeness_score=result.completeness,
+            prosody_score=result.prosody,
+            overall_score=result.overall,
+        )
+        db.add(assessment)
+        await db.flush()
+
+        for ph in result.phonemes:
+            db.add(
+                PhonemeDiagnostic(
+                    assessment_id=assessment.assessment_id,
+                    word_text=ph.word,
+                    expected_phoneme=ph.expected,
+                    actual_phoneme=ph.actual,
+                    gop_score=ph.gop,
+                    start_ts=ph.start_ts,
+                    end_ts=ph.end_ts,
+                    is_error=ph.is_error,
+                )
+            )
+        await db.commit()
+
+        # Automatically update FSRS v6 memory state based on overall score
+        rating = 4 if result.overall >= 90 else (3 if result.overall >= 75 else (2 if result.overall >= 55 else 1))
+        fsrs_resp = await record_review(
+            db=db,
+            user_id=user.user_id,
+            item_id=learning_item.item_id,
+            rating=rating,
+        )
+
+        await websocket.send_json(
+            {
+                "type": "final",
+                "assessment_id": str(assessment.assessment_id),
+                "scores": {
+                    "accuracy": result.accuracy,
+                    "fluency": result.fluency,
+                    "completeness": result.completeness,
+                    "prosody": result.prosody,
+                    "overall": result.overall,
+                },
+                "phonemes": _serialize_phonemes(result),
+                "next_due_date": fsrs_resp.due_date.isoformat(),
+            }
+        )
+    except WebSocketDisconnect:
+        return
+
+
+@router.websocket("/ws/v1/speech/assess-assignment/{assignment_id}")
+async def speech_assess_assignment_ws(
+    websocket: WebSocket,
+    assignment_id: uuid.UUID,
+    token: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Real-time Speaking assignment assessment creating an AI_PROCESSED Co-Grading submission."""
+    user = await _authenticate_ws_user(websocket, token, db)
+    if user is None:
+        return
+
+    assign_res = await db.execute(select(Assignment).where(Assignment.assignment_id == assignment_id))
+    assignment = assign_res.scalar_one_or_none()
+    if assignment is None or assignment.skill_type != SkillType.SPEAKING:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    ref = assignment.reference_answers or {}
+    expected_text = str(ref.get("expected_text") or assignment.content_prompt)
 
     try:
-        while True:
-            message = await websocket.receive()
-            if message["type"] == "websocket.disconnect":
-                break
+        stream_out = await _stream_pcm_until_end(websocket, expected_text)
+        if stream_out is None:
+            return
+        pcm_bytes, last_partial = stream_out
 
-            if message.get("bytes") is not None:
-                chunk = message["bytes"]
-                audio_buffer.extend(chunk)
-                partial = assessor.process_chunk(chunk, learning_item.content_text)
-                if partial is not None and partial != last_partial:
-                    last_partial = partial
-                    await websocket.send_json({"type": "partial", "text": partial})
+        assessor = ai_registry.speech_assessor
+        assert assessor is not None
+        result = await asyncio.to_thread(
+            assessor.assess_utterance,
+            pcm_bytes,
+            expected_text,
+            "",
+        )
 
-            elif message.get("text") is not None:
-                try:
-                    ctrl = json.loads(message["text"])
-                except json.JSONDecodeError:
-                    ctrl = {}
-                if ctrl.get("action") == "END_OF_STREAM":
-                    result = assessor.assess_utterance(
-                        pcm_audio=bytes(audio_buffer),
-                        expected_text=learning_item.content_text,
-                        ipa_transcription=learning_item.ipa_transcription,
-                    )
+        phoneme_dicts = _serialize_phonemes(result)
+        scores_dict = {
+            "accuracy": result.accuracy,
+            "fluency": result.fluency,
+            "completeness": result.completeness,
+            "prosody": result.prosody,
+            "overall": result.overall,
+        }
+        transcript_answer = last_partial.strip() or f"[Voice Recording — {len(pcm_bytes)} bytes PCM 16kHz]"
 
-                    assessment = SpeechAssessment(
-                        user_id=user.user_id,
-                        item_id=learning_item.item_id,
-                        accuracy_score=result.accuracy,
-                        fluency_score=result.fluency,
-                        completeness_score=result.completeness,
-                        prosody_score=result.prosody,
-                        overall_score=result.overall,
-                    )
-                    db.add(assessment)
-                    await db.flush()
+        submission = Submission(
+            user_id=user.user_id,
+            assignment_id=assignment.assignment_id,
+            student_answer=transcript_answer,
+            ai_score=result.overall,
+            ai_feedback={
+                "method": "speech_gop",
+                "transcript": last_partial.strip(),
+                "expected_text": expected_text,
+                "scores": scores_dict,
+                "phonemes": [
+                    {
+                        "word": ph["word"],
+                        "expected": ph["expected"],
+                        "actual": ph["actual"],
+                        "gop": ph["gop"],
+                        "color": ph["color"],
+                        "is_error": ph["is_error"],
+                    }
+                    for ph in phoneme_dicts
+                ],
+            },
+            status=SubmissionStatus.AI_PROCESSED,
+        )
+        db.add(submission)
+        await db.flush()
 
-                    for ph in result.phonemes:
-                        db.add(
-                            PhonemeDiagnostic(
-                                assessment_id=assessment.assessment_id,
-                                word_text=ph.word,
-                                expected_phoneme=ph.expected,
-                                actual_phoneme=ph.actual,
-                                gop_score=ph.gop,
-                                start_ts=ph.start_ts,
-                                end_ts=ph.end_ts,
-                                is_error=ph.is_error,
-                            )
-                        )
-                    await db.commit()
+        assessment = SpeechAssessment(
+            submission_id=submission.submission_id,
+            user_id=user.user_id,
+            item_id=None,
+            accuracy_score=result.accuracy,
+            fluency_score=result.fluency,
+            completeness_score=result.completeness,
+            prosody_score=result.prosody,
+            overall_score=result.overall,
+        )
+        db.add(assessment)
+        await db.flush()
 
-                    # Automatically update FSRS v6 memory state based on overall score
-                    rating = 4 if result.overall >= 90 else (3 if result.overall >= 75 else (2 if result.overall >= 55 else 1))
-                    fsrs_resp = await record_review(
-                        db=db,
-                        user_id=user.user_id,
-                        item_id=learning_item.item_id,
-                        rating=rating,
-                    )
+        for ph in result.phonemes:
+            db.add(
+                PhonemeDiagnostic(
+                    assessment_id=assessment.assessment_id,
+                    word_text=ph.word,
+                    expected_phoneme=ph.expected,
+                    actual_phoneme=ph.actual,
+                    gop_score=ph.gop,
+                    start_ts=ph.start_ts,
+                    end_ts=ph.end_ts,
+                    is_error=ph.is_error,
+                )
+            )
+        await db.commit()
 
-                    await websocket.send_json(
-                        {
-                            "type": "final",
-                            "assessment_id": str(assessment.assessment_id),
-                            "scores": {
-                                "accuracy": result.accuracy,
-                                "fluency": result.fluency,
-                                "completeness": result.completeness,
-                                "prosody": result.prosody,
-                                "overall": result.overall,
-                            },
-                            "phonemes": [
-                                {
-                                    "word": ph.word,
-                                    "expected": ph.expected,
-                                    "actual": ph.actual,
-                                    "gop": ph.gop,
-                                    "start_ts": ph.start_ts,
-                                    "end_ts": ph.end_ts,
-                                    "color": ph.color,
-                                    "is_error": ph.is_error,
-                                }
-                                for ph in result.phonemes
-                            ],
-                            "next_due_date": fsrs_resp.due_date.isoformat(),
-                        }
-                    )
-                    break
+        await websocket.send_json(
+            {
+                "type": "final",
+                "submission_id": str(submission.submission_id),
+                "assessment_id": str(assessment.assessment_id),
+                "scores": scores_dict,
+                "phonemes": phoneme_dicts,
+                "next_due_date": None,
+            }
+        )
     except WebSocketDisconnect:
         return

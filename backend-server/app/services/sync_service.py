@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 
 from sqlalchemy import select
@@ -7,6 +8,9 @@ from app.models.enums import SubmissionStatus
 from app.models.models import Assignment, LearningItem, ReviewLog, Submission, UserMemoryState
 from app.schemas.study import BatchSyncRequest, BatchSyncResponse, MemoryStateOut
 from app.services.fsrs_service import record_review
+from app.workers.tasks import grade_submission_task
+
+logger = logging.getLogger(__name__)
 
 
 async def process_batch_sync(
@@ -74,6 +78,11 @@ async def process_batch_sync(
 
     if new_submission_ids:
         await db.commit()
+        for sid in new_submission_ids:
+            try:
+                grade_submission_task.delay(str(sid))
+            except Exception as exc:
+                logger.warning("Failed to enqueue Celery grading task for synced submission %s: %s", sid, exc)
 
     # Return latest server states for user
     states_query = select(UserMemoryState).where(UserMemoryState.user_id == user_id)

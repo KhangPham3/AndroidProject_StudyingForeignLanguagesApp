@@ -11,12 +11,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    PROJECT_NAME: str = "Personalized Language AI API"
+    PROJECT_NAME: str = "English For Everyone — AI Language Learning API"
     API_V1_PREFIX: str = "/api/v1"
 
-    # Database
-    DATABASE_URL: str = "postgresql+asyncpg://ailang_user:change_me_in_local_env@localhost:5432/ailang_db"
-    DATABASE_SYNC_URL: str = "postgresql+psycopg://ailang_user:change_me_in_local_env@localhost:5432/ailang_db"
+    # Database (host port 5433 avoids conflicting with local PostgreSQL on 5432)
+    DATABASE_URL: str = "postgresql+asyncpg://ailang_user:change_me_in_local_env@localhost:5433/ailang_db"
+    DATABASE_SYNC_URL: str = "postgresql+psycopg://ailang_user:change_me_in_local_env@localhost:5433/ailang_db"
 
     # Redis & Celery
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     WHISPER_MODEL_SIZE: str = "small.en"
     WAV2VEC2_MODEL_NAME: str = "facebook/wav2vec2-lv-60-espeak-cv-ft"
     DEBERTA_MODEL_NAME: str = "microsoft/deberta-v3-small"
+    ENABLE_DEBERTA_AES: bool = False
+    DEBERTA_AES_CHECKPOINT: str = ""
     SENTENCE_TRANSFORMER_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
     GOP_LIGHTGBM_PATH: str = "models_weights/gop_lightgbm_model.pkl"
 

@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,11 +9,13 @@ from app.api.v1.router import api_router
 from app.api.v1.speech_ws import router as speech_ws_router
 from app.core.config import get_settings
 
+logging.basicConfig(level=logging.INFO)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Load AI models once on startup; release cleanly on shutdown."""
-    ai_registry.init_engines()
+    """Load Speech AI engine once on startup; NLP runs on Celery worker."""
+    ai_registry.init_engines(load_speech=True, load_nlp=False)
     yield
     ai_registry.reset()
 

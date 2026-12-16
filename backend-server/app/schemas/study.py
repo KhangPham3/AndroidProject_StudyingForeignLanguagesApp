@@ -6,6 +6,22 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.enums import ReviewRating
 
 
+class LearningItemCreate(BaseModel):
+    content_text: str = Field(min_length=1)
+    ipa_transcription: str = Field(min_length=1)
+    sample_audio_url: str | None = None
+    difficulty_level: str = Field(default="A1", max_length=50)
+    topic_tag: str = Field(default="general", max_length=100)
+
+
+class LearningItemUpdate(BaseModel):
+    content_text: str | None = Field(default=None, min_length=1)
+    ipa_transcription: str | None = Field(default=None, min_length=1)
+    sample_audio_url: str | None = None
+    difficulty_level: str | None = Field(default=None, max_length=50)
+    topic_tag: str | None = Field(default=None, max_length=100)
+
+
 class LearningItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

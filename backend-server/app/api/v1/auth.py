@@ -66,6 +66,12 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     )
 
 
+@router.get("/auth/me", response_model=UserOut)
+async def get_me(current_user: User = Depends(get_current_user)) -> User:
+    """Return the authenticated user's profile."""
+    return current_user
+
+
 @router.put("/users/fcm-token", response_model=UserOut)
 async def update_fcm_token(
     payload: FcmTokenUpdateRequest,
