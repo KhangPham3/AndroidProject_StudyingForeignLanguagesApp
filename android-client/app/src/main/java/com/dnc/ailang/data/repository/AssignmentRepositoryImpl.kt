@@ -85,8 +85,17 @@ class AssignmentRepositoryImpl(
                 if (!resp.isSuccessful || resp.body() == null) {
                     error("Failed to fetch assignments (${resp.code()})")
                 }
+                val items = resp.body()!!
+                if (skillType == null) {
+                    val keepIds = items.map { it.assignmentId }
+                    if (keepIds.isEmpty()) {
+                        assignmentDao.clearAssignments()
+                    } else {
+                        assignmentDao.deleteAssignmentsNotIn(keepIds)
+                    }
+                }
                 assignmentDao.upsertAssignments(
-                    resp.body()!!.map {
+                    items.map {
                         AssignmentEntity(
                             assignmentId = it.assignmentId,
                             createdBy = it.createdBy,
@@ -107,8 +116,15 @@ class AssignmentRepositoryImpl(
             if (!resp.isSuccessful || resp.body() == null) {
                 error("Failed to fetch submissions (${resp.code()})")
             }
+            val list = resp.body()!!
+            val keepIds = list.map { it.submissionId }
+            if (keepIds.isEmpty()) {
+                assignmentDao.clearSyncedSubmissions()
+            } else {
+                assignmentDao.deleteSyncedSubmissionsNotIn(keepIds)
+            }
             assignmentDao.upsertSubmissions(
-                resp.body()!!.map {
+                list.map {
                     SubmissionEntity(
                         submissionId = it.submissionId,
                         userId = it.userId,

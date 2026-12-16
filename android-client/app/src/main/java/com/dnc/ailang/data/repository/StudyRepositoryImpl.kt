@@ -83,6 +83,12 @@ class StudyRepositoryImpl(
                 error("Failed to fetch daily plan (${resp.code()})")
             }
             val list = resp.body()!!
+            val keepItemIds = list.map { it.item.itemId }
+            if (keepItemIds.isEmpty()) {
+                learningDao.clearLearningItems()
+            } else {
+                learningDao.deleteLearningItemsNotIn(keepItemIds)
+            }
             learningDao.upsertLearningItems(
                 list.map {
                     LearningItemEntity(

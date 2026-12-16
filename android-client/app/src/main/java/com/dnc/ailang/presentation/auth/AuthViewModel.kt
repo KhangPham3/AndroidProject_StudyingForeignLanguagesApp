@@ -75,10 +75,12 @@ class AuthViewModel(
     }
 
     fun logout() {
-        authRepository.logout()
-        _uiState.value = AuthUiState(
-            isAuthenticated = false,
-            serverUrl = authRepository.getServerUrl(),
-        )
+        viewModelScope.launch {
+            authRepository.logout()
+            _uiState.value = AuthUiState(
+                isAuthenticated = false,
+                serverUrl = authRepository.getServerUrl(),
+            )
+        }
     }
 }

@@ -16,7 +16,7 @@ interface AuthRepository {
     fun getCachedUserId(): String?
     fun getServerUrl(): String
     fun updateServerUrl(rawInput: String): Result<String>
-    fun logout()
+    suspend fun logout()
 }
 
 interface StudyRepository {

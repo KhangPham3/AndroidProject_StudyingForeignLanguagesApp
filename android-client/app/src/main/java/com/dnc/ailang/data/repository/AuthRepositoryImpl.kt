@@ -1,5 +1,6 @@
 package com.dnc.ailang.data.repository
 
+import com.dnc.ailang.data.local.AilangDatabase
 import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.FcmTokenRequestDto
@@ -14,15 +15,20 @@ import kotlinx.coroutines.withContext
 class AuthRepositoryImpl(
     private val apiService: ApiService,
     private val tokenStore: TokenStore,
+    private val database: AilangDatabase,
 ) : AuthRepository {
 
     override suspend fun login(email: String, password: String): Result<User> = withContext(Dispatchers.IO) {
         runCatching {
+            val previousUserId = tokenStore.getUserId()
             val resp = apiService.login(LoginRequestDto(email, password))
             if (!resp.isSuccessful || resp.body() == null) {
                 error("Login failed (${resp.code()}): ${resp.errorBody()?.string().orEmpty()}")
             }
             val body = resp.body()!!
+            if (previousUserId != null && previousUserId != body.user.userId) {
+                clearUserScopedRoomData()
+            }
             tokenStore.saveAuth(
                 token = body.accessToken,
                 userId = body.user.userId,
@@ -78,5 +84,15 @@ class AuthRepositoryImpl(
     override fun getCachedUserId(): String? = tokenStore.getUserId()
     override fun getServerUrl(): String = tokenStore.getServerBaseUrl()
     override fun updateServerUrl(rawInput: String): Result<String> = tokenStore.saveServerBaseUrl(rawInput)
-    override fun logout() = tokenStore.clear()
+
+    override suspend fun logout() = withContext(Dispatchers.IO) {
+        tokenStore.clear()
+        clearUserScopedRoomData()
+    }
+
+    private suspend fun clearUserScopedRoomData() {
+        database.learningDao().clearMemoryStates()
+        database.learningDao().clearReviewLogs()
+        database.assignmentDao().clearSubmissions()
+    }
 }

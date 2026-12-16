@@ -67,7 +67,7 @@ class AilangApplication : Application() {
         speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore)
         ttsManager = AmericanTtsManager(this)
 
-        authRepository = AuthRepositoryImpl(apiService, tokenStore)
+        authRepository = AuthRepositoryImpl(apiService, tokenStore, database)
         studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore)
         assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore)
     }

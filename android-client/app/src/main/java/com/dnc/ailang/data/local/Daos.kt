@@ -34,6 +34,18 @@ interface LearningDao {
 
     @Query("UPDATE review_logs SET isSynced = 1 WHERE logId IN (:logIds)")
     suspend fun markReviewLogsSynced(logIds: List<String>)
+
+    @Query("DELETE FROM user_memory_states")
+    suspend fun clearMemoryStates()
+
+    @Query("DELETE FROM review_logs")
+    suspend fun clearReviewLogs()
+
+    @Query("DELETE FROM learning_items WHERE itemId NOT IN (:keepIds)")
+    suspend fun deleteLearningItemsNotIn(keepIds: List<String>)
+
+    @Query("DELETE FROM learning_items")
+    suspend fun clearLearningItems()
 }
 
 @Dao
@@ -64,4 +76,19 @@ interface AssignmentDao {
 
     @Query("SELECT COUNT(*) FROM submissions WHERE isSynced = 0")
     fun observePendingSubmissionCount(): Flow<Int>
+
+    @Query("DELETE FROM submissions")
+    suspend fun clearSubmissions()
+
+    @Query("DELETE FROM assignments WHERE assignmentId NOT IN (:keepIds)")
+    suspend fun deleteAssignmentsNotIn(keepIds: List<String>)
+
+    @Query("DELETE FROM assignments")
+    suspend fun clearAssignments()
+
+    @Query("DELETE FROM submissions WHERE isSynced = 1 AND submissionId NOT IN (:keepIds)")
+    suspend fun deleteSyncedSubmissionsNotIn(keepIds: List<String>)
+
+    @Query("DELETE FROM submissions WHERE isSynced = 1")
+    suspend fun clearSyncedSubmissions()
 }
