@@ -159,3 +159,255 @@ VALUES
         '{"topic": "Real-time AI pronunciation diagnostics and lecturer feedback help learners identify phoneme errors and build speaking confidence.", "sample_essay": "Combining artificial intelligence with lecturer guidance creates a balanced environment for English learners. Real-time speech analysis immediately highlights mispronounced phonemes so students can correct their articulation during daily practice. Meanwhile, lecturers review complex essays and speaking assignments to provide nuanced advice and confirm final scores. Together, instant feedback and human expertise accelerate language mastery.", "min_words": 60, "max_words": 200}'::jsonb
     )
 ON CONFLICT (assignment_id) DO NOTHING;
+
+-- ============================================================================
+-- 4. CO-GRADING DEMO SUBMISSIONS, SPEECH ASSESSMENTS & PHONEME DIAGNOSTICS
+-- ============================================================================
+INSERT INTO submissions (
+    submission_id, user_id, assignment_id, student_answer,
+    ai_score, ai_feedback, lecturer_score, lecturer_feedback,
+    reviewed_by, final_score, status, inter_rater_agreement,
+    submitted_at, approved_at
+)
+VALUES
+    -- 10 ADMIN_APPROVED across 4 skills (for Analytics & Co-Grading History)
+    (
+        '40000000-0000-0000-0000-000000000001',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000001',
+        'I think this weather is wonderful for studying together.',
+        84.5,
+        '{"method": "speech_gop", "scores": {"accuracy": 86.0, "fluency": 85.0, "completeness": 100.0, "prosody": 82.0, "overall": 84.5}}'::jsonb,
+        86.0,
+        'Phát âm /θ/ và /ð/ rõ ràng, ngữ điệu tự nhiên.',
+        '10000000-0000-0000-0000-000000000002',
+        86.0,
+        'ADMIN_APPROVED',
+        1.5,
+        NOW() - INTERVAL '6 days',
+        NOW() - INTERVAL '5 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000002',
+        '10000000-0000-0000-0000-000000000004',
+        '30000000-0000-0000-0000-000000000001',
+        'I think this weather is wonderful for studying together.',
+        72.0,
+        '{"method": "speech_gop", "scores": {"accuracy": 70.5, "fluency": 75.0, "completeness": 100.0, "prosody": 74.0, "overall": 72.0}}'::jsonb,
+        75.0,
+        'Cần luyện thêm âm /θ/ trong từ think để tránh nhầm sang /s/.',
+        '10000000-0000-0000-0000-000000000002',
+        75.0,
+        'ADMIN_APPROVED',
+        3.0,
+        NOW() - INTERVAL '5 days',
+        NOW() - INTERVAL '4 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000003',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000002',
+        'Hello teacher, my name is Khang and I practice American English daily to improve my speaking fluency.',
+        64.0,
+        '{"method": "speech_gop", "scores": {"accuracy": 68.0, "fluency": 65.0, "completeness": 90.0, "prosody": 66.0, "overall": 64.0}}'::jsonb,
+        81.0,
+        'Nội dung giới thiệu tốt dù micro phòng hơi ồn nên AI chấm thấp hơn thực tế.',
+        '10000000-0000-0000-0000-000000000002',
+        81.0,
+        'ADMIN_APPROVED',
+        17.0,
+        NOW() - INTERVAL '5 days',
+        NOW() - INTERVAL '4 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000004',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000003',
+        'Every morning I review my flashcards.',
+        100.0,
+        '{"method": "rapidfuzz", "similarity_percent": 100.0, "threshold_percent": 90.0, "is_correct": true}'::jsonb,
+        100.0,
+        'Nghe chính xác 100% câu mẫu.',
+        '10000000-0000-0000-0000-000000000002',
+        100.0,
+        'ADMIN_APPROVED',
+        0.0,
+        NOW() - INTERVAL '4 days',
+        NOW() - INTERVAL '3 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000005',
+        '10000000-0000-0000-0000-000000000004',
+        '30000000-0000-0000-0000-000000000004',
+        'The university library opens at seven thirtie',
+        92.5,
+        '{"method": "rapidfuzz", "similarity_percent": 92.5, "threshold_percent": 90.0, "is_correct": true}'::jsonb,
+        90.0,
+        'Nghe đúng ý nhưng lưu ý chính tả từ thirty.',
+        '10000000-0000-0000-0000-000000000002',
+        90.0,
+        'ADMIN_APPROVED',
+        2.5,
+        NOW() - INTERVAL '4 days',
+        NOW() - INTERVAL '3 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000006',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000005',
+        'spaced repetition',
+        100.0,
+        '{"method": "rapidfuzz", "similarity_percent": 100.0, "threshold_percent": 90.0, "is_correct": true}'::jsonb,
+        100.0,
+        'Chính xác tuyệt đối.',
+        '10000000-0000-0000-0000-000000000002',
+        100.0,
+        'ADMIN_APPROVED',
+        0.0,
+        NOW() - INTERVAL '3 days',
+        NOW() - INTERVAL '2 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000007',
+        '10000000-0000-0000-0000-000000000004',
+        '30000000-0000-0000-0000-000000000006',
+        'pronounciation',
+        81.0,
+        '{"method": "rapidfuzz", "similarity_percent": 81.48, "threshold_percent": 90.0, "is_correct": false}'::jsonb,
+        85.0,
+        'Chú ý chính tả chuẩn: pronunciation (không có chữ o sau n).',
+        '10000000-0000-0000-0000-000000000002',
+        85.0,
+        'ADMIN_APPROVED',
+        4.0,
+        NOW() - INTERVAL '3 days',
+        NOW() - INTERVAL '2 days'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000008',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000007',
+        'Spaced repetition helps learners retain English vocabulary over a long period by scheduling card reviews right before forgetting occurs. Instead of memorizing fifty words in one night, students revisit difficult items sooner and stable words later, building lasting recall.',
+        88.4,
+        '{"method": "nlp_rubric", "semantic_similarity": 0.89, "word_count": 38, "grammar_issues": []}'::jsonb,
+        86.0,
+        'Bố cục mạch lạc, dùng từ chính xác và bám sát chủ đề FSRS.',
+        '10000000-0000-0000-0000-000000000002',
+        86.0,
+        'ADMIN_APPROVED',
+        2.4,
+        NOW() - INTERVAL '2 days',
+        NOW() - INTERVAL '1 day'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000009',
+        '10000000-0000-0000-0000-000000000004',
+        '30000000-0000-0000-0000-000000000007',
+        'Spaced repetition is very useful for remembering vocabulary. When I use flashcards every morning, hard words return quickly while easy words wait many days.',
+        79.0,
+        '{"method": "nlp_rubric", "semantic_similarity": 0.78, "word_count": 25, "grammar_issues": []}'::jsonb,
+        74.0,
+        'Ý đúng nhưng đoạn văn còn hơi ngắn so với yêu cầu 80-150 từ.',
+        '10000000-0000-0000-0000-000000000002',
+        74.0,
+        'ADMIN_APPROVED',
+        5.0,
+        NOW() - INTERVAL '2 days',
+        NOW() - INTERVAL '1 day'
+    ),
+    (
+        '40000000-0000-0000-0000-000000000010',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000008',
+        'Combining AI pronunciation diagnostics with lecturer guidance helps students detect phoneme errors immediately and build speaking confidence every day.',
+        72.5,
+        '{"method": "nlp_rubric", "semantic_similarity": 0.85, "word_count": 20, "grammar_issues": []}'::jsonb,
+        78.0,
+        'Từ vựng học thuật tốt, nên mở rộng thêm ví dụ thực tế.',
+        '10000000-0000-0000-0000-000000000002',
+        78.0,
+        'ADMIN_APPROVED',
+        5.5,
+        NOW() - INTERVAL '2 days',
+        NOW() - INTERVAL '1 day'
+    ),
+    -- 3 AI_PROCESSED pending submissions ready for live Streamlit Co-Grading demo
+    (
+        '40000000-0000-0000-0000-000000000011',
+        '10000000-0000-0000-0000-000000000003',
+        '30000000-0000-0000-0000-000000000001',
+        'I think this weather is wonderful for studying together.',
+        76.4,
+        '{"method": "speech_gop", "scores": {"accuracy": 74.5, "fluency": 82.0, "completeness": 100.0, "prosody": 78.0, "overall": 76.4}, "phonemes": [{"word": "I", "expected": "aɪ", "actual": "aɪ", "gop": -0.25, "start_ts": 0.08, "end_ts": 0.22, "color": "GREEN", "is_error": false}, {"word": "think", "expected": "θ", "actual": "s", "gop": -2.42, "start_ts": 0.24, "end_ts": 0.36, "color": "RED", "is_error": true}, {"word": "think", "expected": "ɪ", "actual": "ɪ", "gop": -0.41, "start_ts": 0.36, "end_ts": 0.46, "color": "GREEN", "is_error": false}, {"word": "think", "expected": "ŋ", "actual": "n", "gop": -1.35, "start_ts": 0.46, "end_ts": 0.56, "color": "YELLOW", "is_error": false}, {"word": "think", "expected": "k", "actual": "k", "gop": -0.18, "start_ts": 0.56, "end_ts": 0.66, "color": "GREEN", "is_error": false}, {"word": "this", "expected": "ð", "actual": "z", "gop": -2.15, "start_ts": 0.70, "end_ts": 0.82, "color": "RED", "is_error": true}, {"word": "weather", "expected": "w", "actual": "w", "gop": -0.30, "start_ts": 0.96, "end_ts": 1.08, "color": "GREEN", "is_error": false}, {"word": "weather", "expected": "ɛ", "actual": "ɛ", "gop": -1.12, "start_ts": 1.08, "end_ts": 1.22, "color": "YELLOW", "is_error": false}]}'::jsonb,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        'AI_PROCESSED',
+        NULL,
+        NOW() - INTERVAL '3 hours',
+        NULL
+    ),
+    (
+        '40000000-0000-0000-0000-000000000012',
+        '10000000-0000-0000-0000-000000000004',
+        '30000000-0000-0000-0000-000000000007',
+        'Spaced repetition help students remember teh English vocabulary for a long time. Reviewing flashcards before forgetting makes memory stronger and reduces stress before exams.',
+        77.2,
+        '{"method": "nlp_rubric", "semantic_similarity": 0.84, "word_count": 25, "grammar_issues": [{"message": "Subject-verb agreement: singular noun takes helps.", "offset": 18, "length": 4, "replacements": ["helps"]}, {"message": "Possible spelling mistake found.", "offset": 41, "length": 3, "replacements": ["the"]}]}'::jsonb,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        'AI_PROCESSED',
+        NULL,
+        NOW() - INTERVAL '2 hours',
+        NULL
+    ),
+    (
+        '40000000-0000-0000-0000-000000000013',
+        '10000000-0000-0000-0000-000000000004',
+        '30000000-0000-0000-0000-000000000003',
+        'Every morning I review my flashcard',
+        96.5,
+        '{"method": "rapidfuzz", "similarity_percent": 98.59, "threshold_percent": 90.0, "is_correct": true, "best_reference": "Every morning I review my flashcards"}'::jsonb,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        'AI_PROCESSED',
+        NULL,
+        NOW() - INTERVAL '1 hour',
+        NULL
+    )
+ON CONFLICT (submission_id) DO NOTHING;
+
+INSERT INTO speech_assessments (
+    assessment_id, submission_id, user_id, item_id,
+    accuracy_score, fluency_score, completeness_score, prosody_score, overall_score, created_at
+)
+VALUES
+    (
+        '50000000-0000-0000-0000-000000000011',
+        '40000000-0000-0000-0000-000000000011',
+        '10000000-0000-0000-0000-000000000003',
+        '20000000-0000-0000-0000-000000000001',
+        74.5, 82.0, 100.0, 78.0, 76.4,
+        NOW() - INTERVAL '3 hours'
+    )
+ON CONFLICT (assessment_id) DO NOTHING;
+
+INSERT INTO phoneme_diagnostics (
+    diagnostic_id, assessment_id, word_text, expected_phoneme, actual_phoneme,
+    gop_score, start_ts, end_ts, is_error
+)
+VALUES
+    ('60000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000011', 'I', 'aɪ', 'aɪ', -0.25, 0.08, 0.22, FALSE),
+    ('60000000-0000-0000-0000-000000000002', '50000000-0000-0000-0000-000000000011', 'think', 'θ', 's', -2.42, 0.24, 0.36, TRUE),
+    ('60000000-0000-0000-0000-000000000003', '50000000-0000-0000-0000-000000000011', 'think', 'ɪ', 'ɪ', -0.41, 0.36, 0.46, FALSE),
+    ('60000000-0000-0000-0000-000000000004', '50000000-0000-0000-0000-000000000011', 'think', 'ŋ', 'n', -1.35, 0.46, 0.56, FALSE),
+    ('60000000-0000-0000-0000-000000000005', '50000000-0000-0000-0000-000000000011', 'think', 'k', 'k', -0.18, 0.56, 0.66, FALSE),
+    ('60000000-0000-0000-0000-000000000006', '50000000-0000-0000-0000-000000000011', 'this', 'ð', 'z', -2.15, 0.70, 0.82, TRUE),
+    ('60000000-0000-0000-0000-000000000007', '50000000-0000-0000-0000-000000000011', 'weather', 'w', 'w', -0.30, 0.96, 1.08, FALSE),
+    ('60000000-0000-0000-0000-000000000008', '50000000-0000-0000-0000-000000000011', 'weather', 'ɛ', 'ɛ', -1.12, 1.08, 1.22, FALSE)
+ON CONFLICT (diagnostic_id) DO NOTHING;
