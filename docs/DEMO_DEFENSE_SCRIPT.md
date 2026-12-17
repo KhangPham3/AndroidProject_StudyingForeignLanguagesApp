@@ -19,9 +19,9 @@
 | Hạng mục / Mô hình | Tập dữ liệu / Điều kiện Kiểm thử | Chỉ tiêu (`AGENTS.md`) | Kết quả Đo Thực tế | Biểu đồ Minh họa |
 | :--- | :--- | :--- | :--- | :--- |
 | **Speech GOP + LightGBM (40 đặc trưng CTC/GOP/ASR)** | SpeechOcean762 (`n_train=2.500`, `n_test=2.500`, 5-Fold CV) | `PCC >= 0.70` | **`PCC = 0.7631`** (`Spearman = 0.7416`, `MAE = 7.18`, `RMSE = 10.04`; 5-Fold OOF `PCC = 0.8449`, `217` trees) | [Scatter PCC](./figures/01_speech_pcc_scatter.png), [Top-15 Features](./figures/01_lgbm_feature_importance.png) |
-| **FSRS v6 vs SM-2 (DSR 21 trọng số)** | Mô phỏng 100 thẻ hỗn hợp Dễ/TB/Khó trong 90 ngày | Giảm lượt ôn tập dư thừa, giữ recall $\approx 90\%$ | FSRS v6: **`830` lượt / `89.28%` recall** (SM-2: `878` lượt / `84.51%` recall) | [Forgetting Curve](./figures/02_fsrs_forgetting_curve.svg), [FSRS vs SM-2](./figures/02_fsrs_vs_sm2_reviews.svg) |
-| **NLP Co-Grading (`all-MiniLM-L6-v2` + `LanguageTool 6.8`)** | 15 bài Writing A2–C1 đối chiếu điểm Giảng viên | Đồng thuận $\ge 85\%$ | **`93.3%` đồng thuận** ($\le 15$ điểm), `MAE = 7.25`, `Bias = -3.39` | [NLP Co-Grading](./figures/03_nlp_cograding_agreement.svg) |
-| **Hiệu năng Hệ thống Docker Real AI** | Benchmark nội bộ (`ailang-backend`, CPU) | REST `< 300 ms`, Speech `< 1.0 s` | REST **`3.2 ms` median / `11.7 ms` P95**; Speech Warm CPU **`0.980 s`** | — |
+| **FSRS v6 vs SM-2 (DSR 21 trọng số)** | Mô phỏng 100 thẻ hỗn hợp Dễ/TB/Khó trong 90 ngày | Giảm lượt ôn tập dư thừa, giữ recall $\approx 90\%$ | FSRS v6: **`830` lượt / `89.28%` recall** (SM-2: `878` lượt / `84.51%` recall) | [Forgetting Curve](./figures/02_fsrs_forgetting_curve.png), [FSRS vs SM-2](./figures/02_fsrs_vs_sm2_reviews.png) |
+| **NLP Co-Grading (`all-MiniLM-L6-v2` + `LanguageTool 6.8`)** | 15 bài Writing A2–C1 đối chiếu điểm Giảng viên | Đồng thuận $\ge 85\%$ | **`93.3%` đồng thuận** ($\le 15$ điểm), `MAE = 7.25`, `Bias = -3.39` | [NLP Co-Grading](./figures/03_nlp_cograding_agreement.png) |
+| **Hiệu năng Hệ thống & Co-Grading DB (`ailang-backend`)** | Benchmark nội bộ Real AI + PostgreSQL 16 (`n=12` bài đã duyệt) | REST `< 300 ms`, Speech `< 1.0 s`, Đồng thuận $\ge 85\%$ | REST **`3.3 ms` / `12.4 ms`**; Speech Warm CPU **`0.993 s`**; DB Co-Grading **`91.7%` (`MAE = 3.69`)** | — |
 
 ---
 
