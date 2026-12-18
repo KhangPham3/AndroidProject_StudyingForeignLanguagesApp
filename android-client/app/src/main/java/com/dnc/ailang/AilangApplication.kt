@@ -7,6 +7,7 @@ import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.AuthInterceptor
 import com.dnc.ailang.data.remote.DynamicBaseUrlInterceptor
+import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.data.repository.AssignmentRepositoryImpl
 import com.dnc.ailang.data.repository.AuthRepositoryImpl
@@ -14,6 +15,10 @@ import com.dnc.ailang.data.repository.StudyRepositoryImpl
 import com.dnc.ailang.domain.repository.AssignmentRepository
 import com.dnc.ailang.domain.repository.AuthRepository
 import com.dnc.ailang.domain.repository.StudyRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -30,6 +35,8 @@ class AilangApplication : Application() {
     lateinit var apiService: ApiService
         private set
     lateinit var speechWebSocketClient: SpeechWebSocketClient
+        private set
+    lateinit var serverAutoDiscoverer: ServerAutoDiscoverer
         private set
     lateinit var ttsManager: AmericanTtsManager
         private set
@@ -65,10 +72,16 @@ class AilangApplication : Application() {
             .create(ApiService::class.java)
 
         speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore)
+        serverAutoDiscoverer = ServerAutoDiscoverer(tokenStore)
         ttsManager = AmericanTtsManager(this)
 
-        authRepository = AuthRepositoryImpl(apiService, tokenStore, database)
+        authRepository = AuthRepositoryImpl(apiService, tokenStore, database, serverAutoDiscoverer)
         studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore)
         assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore)
+
+        // Warm-discover reachable backend on emulator host or Wi-Fi LAN silently in background
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            serverAutoDiscoverer.discoverAndSave()
+        }
     }
 }

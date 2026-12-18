@@ -1,4 +1,37 @@
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.Properties
+
+fun detectHostLanIp(rootDir: File): String {
+    val localPropsFile = File(rootDir, "local.properties")
+    if (localPropsFile.exists()) {
+        val props = Properties()
+        localPropsFile.inputStream().use { props.load(it) }
+        val overrideHost = props.getProperty("api.host")?.trim()
+        if (!overrideHost.isNullOrEmpty()) return overrideHost
+    }
+    val virtualPattern = Regex("(?i).*(virtual|vmware|vbox|wsl|hyper-v|docker|vethernet|loopback|teredo|bluetooth).*")
+    val candidates = mutableListOf<String>()
+    runCatching {
+        val ifaces = NetworkInterface.getNetworkInterfaces()
+        while (ifaces.hasMoreElements()) {
+            val iface = ifaces.nextElement()
+            if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+            val desc = "${iface.name} ${iface.displayName}"
+            if (virtualPattern.matches(desc)) continue
+            val addrs = iface.inetAddresses
+            while (addrs.hasMoreElements()) {
+                val addr = addrs.nextElement()
+                if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                    candidates += addr.hostAddress ?: continue
+                }
+            }
+        }
+    }
+    return candidates.firstOrNull { it.startsWith("192.168.") }
+        ?: candidates.firstOrNull()
+        ?: "10.0.2.2"
+}
 
 plugins {
     alias(libs.plugins.android.application)
@@ -39,8 +72,10 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val detectedLanIp = detectHostLanIp(rootProject.projectDir)
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/\"")
         buildConfigField("String", "WS_BASE_URL", "\"ws://10.0.2.2:8000/\"")
+        buildConfigField("String", "LAN_API_BASE_URL", "\"http://$detectedLanIp:8000/\"")
     }
 
     buildTypes {

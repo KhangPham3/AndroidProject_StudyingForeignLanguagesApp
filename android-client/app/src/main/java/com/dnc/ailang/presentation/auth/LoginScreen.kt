@@ -22,17 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -122,32 +119,14 @@ fun LoginContent(
                 .padding(horizontal = 22.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                IconButton(
-                    onClick = { showServerConfig = !showServerConfig },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(AilangPalette.PureWhite),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Cấu hình máy chủ",
-                        tint = if (showServerConfig) AilangPalette.Cobalt else AilangPalette.MutedSlate,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(36.dp))
 
             Surface(
                 modifier = Modifier
                     .size(64.dp)
                     .clickable {
                         titleTapCount += 1
-                        if (titleTapCount >= 3) {
+                        if (titleTapCount >= 5) {
                             showServerConfig = !showServerConfig
                             titleTapCount = 0
                         }

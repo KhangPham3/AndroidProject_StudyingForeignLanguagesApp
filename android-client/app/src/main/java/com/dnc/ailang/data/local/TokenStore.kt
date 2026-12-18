@@ -2,6 +2,7 @@ package com.dnc.ailang.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import com.dnc.ailang.BuildConfig
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -23,11 +24,38 @@ class TokenStore(context: Context) {
     fun getFullName(): String? = prefs.getString(KEY_FULL_NAME, null)
     fun getRole(): String? = prefs.getString(KEY_ROLE, null)
 
+    fun isEmulator(): Boolean {
+        val fingerprint = Build.FINGERPRINT.lowercase()
+        val model = Build.MODEL.lowercase()
+        val manufacturer = Build.MANUFACTURER.lowercase()
+        val brand = Build.BRAND.lowercase()
+        val device = Build.DEVICE.lowercase()
+        val product = Build.PRODUCT.lowercase()
+        val hardware = Build.HARDWARE.lowercase()
+        return fingerprint.startsWith("generic") ||
+            fingerprint.startsWith("unknown") ||
+            fingerprint.contains("emulator") ||
+            model.contains("google_sdk") ||
+            model.contains("emulator") ||
+            model.contains("android sdk built for x86") ||
+            manufacturer.contains("genymotion") ||
+            (brand.startsWith("generic") && device.startsWith("generic")) ||
+            product == "google_sdk" ||
+            product.contains("sdk_gphone") ||
+            product.contains("vbox") ||
+            hardware.contains("goldfish") ||
+            hardware.contains("ranchu")
+    }
+
+    fun defaultBaseUrl(): String {
+        return if (isEmulator()) BuildConfig.API_BASE_URL else BuildConfig.LAN_API_BASE_URL
+    }
+
     fun saveServerBaseUrl(rawInput: String): Result<String> {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) {
             prefs.edit().remove(KEY_SERVER_BASE_URL).apply()
-            return Result.success(BuildConfig.API_BASE_URL)
+            return Result.success(defaultBaseUrl())
         }
         val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             trimmed
@@ -48,9 +76,13 @@ class TokenStore(context: Context) {
     }
 
     fun getServerBaseUrl(): String {
-        return prefs.getString(KEY_SERVER_BASE_URL, null)
-            ?.takeIf { it.isNotBlank() }
-            ?: BuildConfig.API_BASE_URL
+        val saved = prefs.getString(KEY_SERVER_BASE_URL, null)?.takeIf { it.isNotBlank() }
+        if (saved == null) return defaultBaseUrl()
+        val host = saved.toHttpUrlOrNull()?.host
+        if (!isEmulator() && (host == "10.0.2.2" || host == "localhost")) {
+            return defaultBaseUrl()
+        }
+        return saved
     }
 
     fun getWsBaseUrl(): String {

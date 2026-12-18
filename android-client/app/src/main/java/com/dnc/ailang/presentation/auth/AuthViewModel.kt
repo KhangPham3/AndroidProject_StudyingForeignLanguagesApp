@@ -50,9 +50,18 @@ class AuthViewModel(
     }
 
     fun login(email: String, password: String) {
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isEmpty() || !trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập email hợp lệ.", serverMessage = null) }
+            return
+        }
+        if (password.length < 6) {
+            _uiState.update { it.copy(errorMessage = "Mật khẩu phải có ít nhất 6 ký tự.", serverMessage = null) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, serverMessage = null) }
-            val res = authRepository.login(email.trim(), password)
+            val res = authRepository.login(trimmedEmail, password)
             res.onSuccess { user ->
                 AilangFirebaseMessagingService.syncCurrentTokenBestEffort(authRepository)
                 _uiState.update { it.copy(isLoading = false, isAuthenticated = true, user = user) }
@@ -63,11 +72,25 @@ class AuthViewModel(
     }
 
     fun register(email: String, password: String, fullName: String) {
+        val trimmedName = fullName.trim()
+        val trimmedEmail = email.trim()
+        if (trimmedName.length < 2) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập họ và tên (tối thiểu 2 ký tự).", serverMessage = null) }
+            return
+        }
+        if (trimmedEmail.isEmpty() || !trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập email hợp lệ.", serverMessage = null) }
+            return
+        }
+        if (password.length < 6) {
+            _uiState.update { it.copy(errorMessage = "Mật khẩu phải có ít nhất 6 ký tự.", serverMessage = null) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, serverMessage = null) }
-            val res = authRepository.register(email.trim(), password, fullName.trim(), "A1")
+            val res = authRepository.register(trimmedEmail, password, trimmedName, "A1")
             res.onSuccess {
-                login(email, password)
+                login(trimmedEmail, password)
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
             }
