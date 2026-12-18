@@ -143,3 +143,38 @@ data class SubmissionDto(
     @SerializedName("submitted_at") val submittedAt: String,
     @SerializedName("approved_at") val approvedAt: String? = null,
 )
+
+data class ApproveSubmissionRequestDto(
+    @SerializedName("lecturer_score") val lecturerScore: Double,
+    @SerializedName("lecturer_feedback") val lecturerFeedback: String,
+)
+
+data class AgreementAnalyticsDto(
+    @SerializedName("total_approved") val totalApproved: Int,
+    @SerializedName("mean_absolute_error") val meanAbsoluteError: Double,
+    @SerializedName("mean_signed_bias") val meanSignedBias: Double,
+    @SerializedName("agreement_rate_percent") val agreementRatePercent: Double,
+    @SerializedName("threshold_points") val thresholdPoints: Double = 15.0,
+)
+
+data class AssignmentCreateDto(
+    @SerializedName("skill_type") val skillType: String,
+    val title: String,
+    @SerializedName("content_prompt") val contentPrompt: String,
+    @SerializedName("media_url") val mediaUrl: String? = null,
+    @SerializedName("reference_answers") val referenceAnswers: Map<String, Any>,
+)
+
+data class LearningItemCreateDto(
+    @SerializedName("content_text") val contentText: String,
+    @SerializedName("ipa_transcription") val ipaTranscription: String,
+    @SerializedName("sample_audio_url") val sampleAudioUrl: String? = null,
+    @SerializedName("difficulty_level") val difficultyLevel: String,
+    @SerializedName("topic_tag") val topicTag: String,
+)
+
+data class UserAdminUpdateDto(
+    val role: String? = null,
+    @SerializedName("is_active") val isActive: Boolean? = null,
+    @SerializedName("current_level") val currentLevel: String? = null,
+)

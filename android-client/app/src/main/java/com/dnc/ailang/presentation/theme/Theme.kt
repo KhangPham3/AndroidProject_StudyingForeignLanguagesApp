@@ -8,10 +8,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dnc.ailang.R
 
 /**
  * Airy Pearl & Cobalt — soft, youthful modern-tech design palette.
@@ -43,6 +45,10 @@ object AilangPalette {
     val SlateInk = Color(0xFF0F172A)
     val MutedSlate = Color(0xFF64748B)
 }
+
+val IpaFontFamily = FontFamily(
+    Font(R.font.dejavu_sans, FontWeight.Normal),
+)
 
 private val LightColorScheme = lightColorScheme(
     primary = AilangPalette.Cobalt,

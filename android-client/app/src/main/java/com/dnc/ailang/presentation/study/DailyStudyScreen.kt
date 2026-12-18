@@ -22,19 +22,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,10 +49,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dnc.ailang.domain.model.DifficultyTier
 import com.dnc.ailang.domain.model.ReviewRating
 import com.dnc.ailang.presentation.components.AnimatedScoreRing
 import com.dnc.ailang.presentation.components.BouncyPillButton
@@ -55,6 +63,7 @@ import com.dnc.ailang.presentation.components.PulsingMicButton
 import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
 import com.dnc.ailang.presentation.theme.AilangPalette
+import com.dnc.ailang.presentation.theme.IpaFontFamily
 
 @Composable
 fun DailyStudyScreen(
@@ -66,9 +75,11 @@ fun DailyStudyScreen(
     DailyStudyContent(
         uiState = uiState,
         onRefresh = viewModel::refresh,
+        onSelectTier = viewModel::selectTier,
         onPlaySample = { slow ->
             if (uiState.isPlayingTts) viewModel.stopSampleAudio() else viewModel.playSampleAudio(slow)
         },
+        onTogglePlayRecording = viewModel::togglePlayRecording,
         onStartOrStopSpeech = {
             if (uiState.isRecordingSpeech) {
                 viewModel.stopSpeechPractice()
@@ -86,13 +97,15 @@ fun DailyStudyScreen(
 fun DailyStudyContent(
     uiState: StudyUiState,
     onRefresh: () -> Unit,
+    onSelectTier: (DifficultyTier?) -> Unit,
     onPlaySample: (slow: Boolean) -> Unit,
+    onTogglePlayRecording: () -> Unit,
     onStartOrStopSpeech: () -> Unit,
     onRateCard: (ReviewRating) -> Unit,
 ) {
     val currentCard = uiState.cards.getOrNull(uiState.currentIndex)
     val totalCards = uiState.cards.size
-    val reviewedStates = uiState.cards.mapNotNull { it.memoryState }
+    val reviewedStates = uiState.allCards.mapNotNull { it.memoryState }
     val reviewedCount = reviewedStates.size
     val avgStability = if (reviewedStates.isNotEmpty()) reviewedStates.map { it.stability }.average() else 0.0
     val cardProgress by animateFloatAsState(
@@ -157,16 +170,48 @@ fun DailyStudyContent(
             )
         }
 
-        if (totalCards > 0) {
+        if (uiState.allCards.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             SoftPill(
-                text = "Đã học $reviewedCount / $totalCards thẻ • Ổn định TB ${"%.1f".format(avgStability)} ngày",
+                text = "Đã học $reviewedCount / ${uiState.allCards.size} thẻ • Ổn định TB ${"%.1f".format(avgStability)} ngày",
                 backgroundColor = AilangPalette.SoftMist,
                 textColor = AilangPalette.MutedSlate,
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                FilterChip(
+                    selected = uiState.selectedTier == null,
+                    onClick = { onSelectTier(null) },
+                    label = { Text("Tất cả") },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AilangPalette.Cobalt,
+                        selectedLabelColor = Color.White,
+                        containerColor = AilangPalette.PureWhite,
+                    ),
+                    border = null,
+                )
+            }
+            items(DifficultyTier.entries) { tier ->
+                FilterChip(
+                    selected = uiState.selectedTier == tier,
+                    onClick = { onSelectTier(tier) },
+                    label = { Text("${tier.label} (${tier.rangeLabel})") },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AilangPalette.Cobalt,
+                        selectedLabelColor = Color.White,
+                        containerColor = AilangPalette.PureWhite,
+                    ),
+                    border = null,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         if (currentCard == null) {
             SoftCard {
@@ -201,10 +246,16 @@ fun DailyStudyContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val tier = DifficultyTier.fromCefr(currentCard.item.difficultyLevel)
+                        val (tierBg, tierFg) = when (tier) {
+                            DifficultyTier.EASY -> AilangPalette.MintBg to AilangPalette.MintInk
+                            DifficultyTier.NORMAL -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt
+                            DifficultyTier.HARD -> AilangPalette.CoralBg to AilangPalette.CoralInk
+                        }
                         SoftPill(
-                            text = currentCard.item.difficultyLevel,
-                            backgroundColor = AilangPalette.SoftCobaltBg,
-                            textColor = AilangPalette.Cobalt,
+                            text = "${tier.label} • ${currentCard.item.difficultyLevel}",
+                            backgroundColor = tierBg,
+                            textColor = tierFg,
                         )
                         SoftPill(
                             text = currentCard.item.topicTag,
@@ -256,7 +307,7 @@ fun DailyStudyContent(
                 Text(
                     text = currentCard.item.ipaTranscription,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = IpaFontFamily,
                     color = AilangPalette.SkyInk,
                 )
 
@@ -298,13 +349,34 @@ fun DailyStudyContent(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = when {
-                        uiState.isRecordingSpeech -> "Đang ghi âm... Chạm để chấm"
+                        uiState.isRecordingSpeech -> "Đang ghi âm (tự dừng sau 1.5s im lặng)..."
                         uiState.isWaitingResult -> "Đang phân tích phát âm..."
                         else -> "Chạm để luyện phát âm"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (uiState.isRecordingSpeech) AilangPalette.CoralInk else AilangPalette.MutedSlate,
                 )
+
+                AnimatedVisibility(visible = uiState.hasRecordedAudio && !uiState.isRecordingSpeech) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onTogglePlayRecording,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPlayingRecording) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = "Nghe lại giọng nói",
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.isPlayingRecording) "Dừng phát" else "Nghe lại giọng của bạn",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
 
                 AnimatedVisibility(visible = uiState.partialTranscript.isNotBlank()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

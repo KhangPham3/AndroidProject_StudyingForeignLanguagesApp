@@ -36,9 +36,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dnc.ailang.AilangApplication
 import com.dnc.ailang.data.audio.AudioRecorderManager
+import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.usecase.GetDailyPlanUseCase
 import com.dnc.ailang.domain.usecase.RecordReviewUseCase
 import com.dnc.ailang.domain.usecase.SubmitAssignmentUseCase
+import com.dnc.ailang.presentation.admin.AdminDashboardScreen
+import com.dnc.ailang.presentation.admin.AdminViewModel
 import com.dnc.ailang.presentation.assignments.AssignmentsScreen
 import com.dnc.ailang.presentation.assignments.AssignmentsViewModel
 import com.dnc.ailang.presentation.auth.AuthViewModel
@@ -65,9 +68,31 @@ fun MainNavHost(
         return
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val userScopeKey = "${authState.userId ?: "anon"}_${authState.role.name}"
+
+    if (authState.role == UserRole.ADMIN || authState.role == UserRole.LECTURER) {
+        val isAdmin = authState.role == UserRole.ADMIN
+        val adminViewModel: AdminViewModel = viewModel(
+            key = "admin_$userScopeKey",
+            factory = simpleFactory {
+                AdminViewModel(
+                    adminRepository = app.adminRepository,
+                    isAdmin = isAdmin,
+                )
+            },
+        )
+        AdminDashboardScreen(
+            viewModel = adminViewModel,
+            fullName = authState.fullName,
+            onLogout = authViewModel::logout,
+        )
+        return
+    }
+
+    var selectedTab by remember(userScopeKey) { mutableIntStateOf(0) }
 
     val studyViewModel: StudyViewModel = viewModel(
+        key = "study_$userScopeKey",
         factory = simpleFactory {
             StudyViewModel(
                 getDailyPlanUseCase = GetDailyPlanUseCase(app.studyRepository),
@@ -76,11 +101,13 @@ fun MainNavHost(
                 audioRecorderManager = AudioRecorderManager(),
                 speechWebSocketClient = app.speechWebSocketClient,
                 ttsManager = app.ttsManager,
+                pcmAudioPlayer = app.pcmAudioPlayer,
             )
         }
     )
 
     val assignmentsViewModel: AssignmentsViewModel = viewModel(
+        key = "assign_$userScopeKey",
         factory = simpleFactory {
             AssignmentsViewModel(
                 submitAssignmentUseCase = SubmitAssignmentUseCase(app.assignmentRepository),
@@ -88,6 +115,7 @@ fun MainNavHost(
                 ttsManager = app.ttsManager,
                 audioRecorderManager = AudioRecorderManager(),
                 speechWebSocketClient = app.speechWebSocketClient,
+                pcmAudioPlayer = app.pcmAudioPlayer,
             )
         }
     )

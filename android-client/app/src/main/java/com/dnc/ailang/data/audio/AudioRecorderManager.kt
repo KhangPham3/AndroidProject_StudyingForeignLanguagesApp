@@ -7,6 +7,7 @@ import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.math.sqrt
 
@@ -21,15 +22,31 @@ class AudioRecorderManager {
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         // 16000 Hz * 0.030s * 2 bytes/sample = 960 bytes
         const val CHUNK_BYTES_30MS = 960
+        private const val MAX_BUFFER_BYTES = 960_000 // ~30 seconds PCM
+        private const val SPEECH_ONSET_AMPLITUDE = 0.08f
+        private const val SILENCE_THRESHOLD_AMPLITUDE = 0.045f
+        private const val REQUIRED_SPEECH_CHUNKS = 4 // ~120ms speech onset
+        private const val AUTO_STOP_SILENCE_CHUNKS = 50 // ~1.5s silence after speaking
+        private const val MAX_INITIAL_SILENCE_CHUNKS = 200 // 6s if user never speaks
+        private const val MAX_TOTAL_CHUNKS = 833 // 25s max utterance
     }
 
     @Volatile
     private var isRecording = false
 
+    private val bufferLock = Any()
+    private val pcmCapture = ByteArrayOutputStream()
+
+    fun getLastRecordedPcm(): ByteArray = synchronized(bufferLock) { pcmCapture.toByteArray() }
+
+    fun clearRecordedPcm() = synchronized(bufferLock) { pcmCapture.reset() }
+
     @SuppressLint("MissingPermission")
     suspend fun startStreaming(
+        autoStopOnSilence: Boolean = true,
         onError: (String) -> Unit = {},
         onAmplitude: (Float) -> Unit = {},
+        onAutoStop: () -> Unit = {},
         onChunk: (ByteArray) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val minBufSize = AudioRecord.getMinBufferSize(SAMPLE_RATE_HZ, CHANNEL_CONFIG, AUDIO_FORMAT)
@@ -52,9 +69,16 @@ class AudioRecorderManager {
             return@withContext
         }
 
+        clearRecordedPcm()
         isRecording = true
         val chunkBuffer = ByteArray(CHUNK_BYTES_30MS)
         var filled = 0
+        var totalChunks = 0
+        var speechChunks = 0
+        var hasDetectedSpeech = false
+        var trailingSilenceChunks = 0
+        var triggeredAutoStop = false
+
         try {
             recorder.startRecording()
             while (coroutineContext.isActive && isRecording) {
@@ -63,17 +87,52 @@ class AudioRecorderManager {
                     filled += read
                     if (filled == CHUNK_BYTES_30MS) {
                         val copy = chunkBuffer.copyOf()
-                        onAmplitude(computeRmsNormalized(copy))
+                        synchronized(bufferLock) {
+                            if (pcmCapture.size() + copy.size <= MAX_BUFFER_BYTES) {
+                                pcmCapture.write(copy)
+                            }
+                        }
+                        val amp = computeRmsNormalized(copy)
+                        onAmplitude(amp)
                         onChunk(copy)
                         filled = 0
+                        totalChunks += 1
+
+                        if (autoStopOnSilence) {
+                            if (amp >= SPEECH_ONSET_AMPLITUDE) {
+                                speechChunks += 1
+                                if (speechChunks >= REQUIRED_SPEECH_CHUNKS) {
+                                    hasDetectedSpeech = true
+                                }
+                                trailingSilenceChunks = 0
+                            } else if (hasDetectedSpeech && amp < SILENCE_THRESHOLD_AMPLITUDE) {
+                                trailingSilenceChunks += 1
+                            } else if (hasDetectedSpeech) {
+                                trailingSilenceChunks = 0
+                            }
+
+                            val silenceDone = hasDetectedSpeech && trailingSilenceChunks >= AUTO_STOP_SILENCE_CHUNKS
+                            val noSpeechTimeout = !hasDetectedSpeech && totalChunks >= MAX_INITIAL_SILENCE_CHUNKS
+                            val maxLenReached = totalChunks >= MAX_TOTAL_CHUNKS
+                            if (silenceDone || noSpeechTimeout || maxLenReached) {
+                                triggeredAutoStop = true
+                                isRecording = false
+                                break
+                            }
+                        }
                     }
                 } else if (read < 0) {
                     onError("Lỗi đọc luồng âm thanh ($read)")
                     break
                 }
             }
-            if (filled > 0) {
+            if (!triggeredAutoStop && filled > 0) {
                 val tail = chunkBuffer.copyOf(filled)
+                synchronized(bufferLock) {
+                    if (pcmCapture.size() + tail.size <= MAX_BUFFER_BYTES) {
+                        pcmCapture.write(tail)
+                    }
+                }
                 onAmplitude(computeRmsNormalized(tail))
                 onChunk(tail)
             }
@@ -82,6 +141,9 @@ class AudioRecorderManager {
             onAmplitude(0f)
             runCatching { recorder.stop() }
             recorder.release()
+            if (triggeredAutoStop) {
+                onAutoStop()
+            }
         }
     }
 

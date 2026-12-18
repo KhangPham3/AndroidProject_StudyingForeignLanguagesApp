@@ -1,5 +1,7 @@
 package com.dnc.ailang.domain.model
 
+import com.google.gson.JsonParser
+
 data class User(
     val userId: String,
     val email: String,
@@ -43,7 +45,16 @@ data class Assignment(
     val contentPrompt: String,
     val mediaUrl: String? = null,
     val referenceAnswersJson: String = "{}",
-)
+) {
+    val difficultyLevel: String
+        get() = runCatching {
+            val obj = JsonParser.parseString(referenceAnswersJson).asJsonObject
+            obj.get("difficulty_level")?.takeIf { !it.isJsonNull }?.asString?.uppercase()
+        }.getOrNull() ?: if (title.contains("Hard", ignoreCase = true)) "C1" else "B1"
+
+    val difficultyTier: DifficultyTier
+        get() = DifficultyTier.fromCefr(difficultyLevel)
+}
 
 data class Submission(
     val submissionId: String,
@@ -60,6 +71,7 @@ data class Submission(
     val interRaterAgreement: Double? = null,
     val submittedAt: String,
     val approvedAt: String? = null,
+    val isSynced: Boolean = true,
 )
 
 data class SpeechScores(
@@ -87,4 +99,12 @@ data class SpeechAssessmentResult(
     val phonemes: List<PhonemeDiagnostic>,
     val nextDueDate: String? = null,
     val submissionId: String? = null,
+)
+
+data class AgreementAnalytics(
+    val totalApproved: Int,
+    val meanAbsoluteError: Double,
+    val meanSignedBias: Double,
+    val agreementRatePercent: Double,
+    val thresholdPoints: Double = 15.0,
 )

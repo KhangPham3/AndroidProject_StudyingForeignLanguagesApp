@@ -73,6 +73,7 @@ fun LoginScreen(
         uiState = uiState,
         onLogin = viewModel::login,
         onRegister = viewModel::register,
+        onClearMessages = viewModel::clearMessages,
         onSaveServerUrl = viewModel::updateServerUrl,
     )
 }
@@ -82,6 +83,7 @@ fun LoginContent(
     uiState: AuthUiState,
     onLogin: (email: String, password: String) -> Unit,
     onRegister: (email: String, password: String, fullName: String) -> Unit,
+    onClearMessages: () -> Unit,
     onSaveServerUrl: (String) -> Unit,
 ) {
     var isRegisterMode by remember { mutableStateOf(false) }
@@ -176,13 +178,19 @@ fun LoginContent(
                 ModeSegment(
                     label = "Đăng nhập",
                     selected = !isRegisterMode,
-                    onClick = { isRegisterMode = false },
+                    onClick = {
+                        isRegisterMode = false
+                        onClearMessages()
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 ModeSegment(
                     label = "Đăng ký",
                     selected = isRegisterMode,
-                    onClick = { isRegisterMode = true },
+                    onClick = {
+                        isRegisterMode = true
+                        onClearMessages()
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }

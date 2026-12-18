@@ -3,6 +3,7 @@ package com.dnc.ailang.presentation.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dnc.ailang.domain.model.User
+import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.repository.AuthRepository
 import com.dnc.ailang.worker.AilangFirebaseMessagingService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,9 @@ import kotlinx.coroutines.launch
 data class AuthUiState(
     val isLoading: Boolean = false,
     val isAuthenticated: Boolean = false,
+    val userId: String? = null,
+    val fullName: String? = null,
+    val role: UserRole = UserRole.LEARNER,
     val user: User? = null,
     val serverUrl: String = "",
     val serverMessage: String? = null,
@@ -27,10 +31,19 @@ class AuthViewModel(
     private val _uiState = MutableStateFlow(
         AuthUiState(
             isAuthenticated = !authRepository.getCachedToken().isNullOrBlank(),
+            userId = authRepository.getCachedUserId(),
+            fullName = authRepository.getCachedFullName(),
+            role = authRepository.getCachedRole()
+                ?.let { runCatching { UserRole.valueOf(it) }.getOrNull() }
+                ?: UserRole.LEARNER,
             serverUrl = authRepository.getServerUrl(),
         )
     )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+
+    fun clearMessages() {
+        _uiState.update { it.copy(errorMessage = null, serverMessage = null) }
+    }
 
     fun updateServerUrl(input: String) {
         val res = authRepository.updateServerUrl(input)
@@ -64,7 +77,16 @@ class AuthViewModel(
             val res = authRepository.login(trimmedEmail, password)
             res.onSuccess { user ->
                 AilangFirebaseMessagingService.syncCurrentTokenBestEffort(authRepository)
-                _uiState.update { it.copy(isLoading = false, isAuthenticated = true, user = user) }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        isAuthenticated = true,
+                        userId = user.userId,
+                        fullName = user.fullName,
+                        role = user.role,
+                        user = user,
+                    )
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
             }

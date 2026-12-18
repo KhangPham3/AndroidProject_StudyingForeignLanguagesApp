@@ -1,0 +1,951 @@
+package com.dnc.ailang.presentation.admin
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.RateReview
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dnc.ailang.domain.model.Assignment
+import com.dnc.ailang.domain.model.DifficultyTier
+import com.dnc.ailang.domain.model.PhonemeColor
+import com.dnc.ailang.domain.model.PhonemeDiagnostic
+import com.dnc.ailang.domain.model.SkillType
+import com.dnc.ailang.domain.model.Submission
+import com.dnc.ailang.domain.model.SubmissionStatus
+import com.dnc.ailang.domain.model.User
+import com.dnc.ailang.domain.model.UserRole
+import com.dnc.ailang.presentation.components.InteractivePhonemeRow
+import com.dnc.ailang.presentation.components.SoftCard
+import com.dnc.ailang.presentation.components.SoftPill
+import com.dnc.ailang.presentation.theme.AilangPalette
+import com.dnc.ailang.presentation.theme.IpaFontFamily
+import com.google.gson.JsonParser
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminDashboardScreen(
+    viewModel: AdminViewModel,
+    fullName: String?,
+    onLogout: () -> Unit,
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    var selectedTab by remember(uiState.isAdmin) { mutableIntStateOf(0) }
+    val isAdmin = uiState.isAdmin
+
+    Scaffold(
+        containerColor = AilangPalette.PearlCanvas,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = AilangPalette.PearlCanvas,
+                    titleContentColor = AilangPalette.SlateInk,
+                ),
+                title = {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = if (isAdmin) "Quản trị Hệ thống" else "Cổng Giảng viên",
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            SoftPill(
+                                text = if (isAdmin) "ADMIN" else "LECTURER",
+                                backgroundColor = if (isAdmin) AilangPalette.SoftCobaltBg else AilangPalette.SoftSkyBg,
+                                textColor = if (isAdmin) AilangPalette.Cobalt else AilangPalette.SkyInk,
+                            )
+                        }
+                        if (!fullName.isNullOrBlank()) {
+                            Text(
+                                text = fullName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AilangPalette.MutedSlate,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = viewModel::refreshAll) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Làm mới",
+                            tint = AilangPalette.MutedSlate,
+                        )
+                    }
+                    IconButton(onClick = onLogout) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = "Đăng xuất",
+                            tint = AilangPalette.MutedSlate,
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar(
+                containerColor = AilangPalette.PureWhite,
+                tonalElevation = 0.dp,
+            ) {
+                val navColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = AilangPalette.Cobalt,
+                    selectedTextColor = AilangPalette.Cobalt,
+                    indicatorColor = AilangPalette.SoftCobaltBg,
+                    unselectedIconColor = AilangPalette.MutedSlate,
+                    unselectedTextColor = AilangPalette.MutedSlate,
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Rounded.Analytics, contentDescription = "Tổng quan") },
+                    label = { Text("Tổng quan") },
+                    colors = navColors,
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Rounded.RateReview, contentDescription = "Duyệt điểm") },
+                    label = { Text("Duyệt điểm") },
+                    colors = navColors,
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.AutoMirrored.Rounded.Assignment, contentDescription = "Bài tập") },
+                    label = { Text("Bài tập") },
+                    colors = navColors,
+                )
+                if (isAdmin) {
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Rounded.Group, contentDescription = "Tài khoản") },
+                        label = { Text("Tài khoản") },
+                        colors = navColors,
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (uiState.isLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = AilangPalette.Cobalt,
+                    trackColor = AilangPalette.SoftMist,
+                )
+            }
+            AnimatedVisibility(visible = !uiState.errorMessage.isNullOrBlank()) {
+                uiState.errorMessage?.let { err ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AilangPalette.CoralBg)
+                            .padding(10.dp),
+                    ) {
+                        Text(text = err, color = AilangPalette.CoralInk, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            AnimatedVisibility(visible = !uiState.statusMessage.isNullOrBlank()) {
+                uiState.statusMessage?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AilangPalette.MintBg)
+                            .padding(10.dp),
+                    ) {
+                        Text(text = msg, color = AilangPalette.MintInk, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            Crossfade(targetState = selectedTab, label = "admin_tab_crossfade") { tab ->
+                when (tab) {
+                    0 -> OverviewTab(
+                        uiState = uiState,
+                        onGoToCoGrading = { selectedTab = 1 },
+                        onGoToUsers = { if (isAdmin) selectedTab = 3 },
+                    )
+                    1 -> CoGradingTab(
+                        uiState = uiState,
+                        onChangeQueueStatus = viewModel::setQueueStatus,
+                        onApprove = viewModel::approveSubmission,
+                    )
+                    2 -> ContentTab(
+                        uiState = uiState,
+                        onCreateAssignment = viewModel::createAssignment,
+                        onDeleteAssignment = viewModel::deleteAssignment,
+                        onCreateLearningItem = viewModel::createLearningItem,
+                        onDeleteLearningItem = viewModel::deleteLearningItem,
+                    )
+                    3 -> if (isAdmin) {
+                        UsersTab(
+                            users = uiState.users,
+                            onUpdateUser = viewModel::updateUser,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewTab(
+    uiState: AdminUiState,
+    onGoToCoGrading: () -> Unit,
+    onGoToUsers: () -> Unit,
+) {
+    val ag = uiState.analytics
+    val pendingCount = if (uiState.queueStatus == "AI_PROCESSED") uiState.submissions.size else 0
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiCard(
+                    title = "Đã duyệt",
+                    value = "${ag?.totalApproved ?: 0}",
+                    subtitle = "Bài Co-Grading",
+                    accent = AilangPalette.Cobalt,
+                    modifier = Modifier.weight(1f),
+                )
+                KpiCard(
+                    title = "MAE |AI − GV|",
+                    value = ag?.let { "%.2f".format(it.meanAbsoluteError) } ?: "—",
+                    subtitle = "Độ lệch TB",
+                    accent = AilangPalette.SkyBlue,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val rate = ag?.agreementRatePercent ?: 0.0
+                KpiCard(
+                    title = "Đồng thuận",
+                    value = ag?.let { "%.1f%%".format(it.agreementRatePercent) } ?: "—",
+                    subtitle = "Mục tiêu ≥ 85%",
+                    accent = if (rate >= 85.0) AilangPalette.Mint else AilangPalette.Amber,
+                    modifier = Modifier.weight(1f),
+                )
+                KpiCard(
+                    title = "Ngân hàng bài",
+                    value = "${uiState.assignments.size} / ${uiState.learningItems.size}",
+                    subtitle = "Bài tập / Thẻ IPA",
+                    accent = AilangPalette.Amber,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        if (uiState.isAdmin) {
+            item {
+                val totalUsers = uiState.users.size
+                val activeUsers = uiState.users.count { it.isActive }
+                val learners = uiState.users.count { it.role == UserRole.LEARNER }
+                val lecturers = uiState.users.count { it.role == UserRole.LECTURER }
+                val admins = uiState.users.count { it.role == UserRole.ADMIN }
+
+                SoftCard {
+                    Text(
+                        text = "Tổng quan Tài khoản Hệ thống",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AilangPalette.SlateInk,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SoftPill("Tổng: $totalUsers", AilangPalette.SoftCobaltBg, AilangPalette.Cobalt)
+                        SoftPill("Hoạt động: $activeUsers", AilangPalette.MintBg, AilangPalette.MintInk)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SoftPill("Admin: $admins", AilangPalette.SoftCobaltBg, AilangPalette.Cobalt)
+                        SoftPill("Lecturer: $lecturers", AilangPalette.SoftSkyBg, AilangPalette.SkyInk)
+                        SoftPill("Learner: $learners", AilangPalette.SoftMist, AilangPalette.MutedSlate)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onGoToUsers,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Cobalt),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Quản lý Tài khoản & Phân quyền")
+                    }
+                }
+            }
+        }
+
+        item {
+            SoftCard {
+                Text(
+                    text = "Hàng đợi Chấm điểm Song song",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AilangPalette.SlateInk,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (pendingCount > 0) {
+                        "Hiện có $pendingCount bài đang chờ bạn kiểm tra và duyệt điểm cuối."
+                    } else {
+                        "Kiểm tra danh sách bài AI đã chấm và thống kê đồng thuận."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AilangPalette.MutedSlate,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = onGoToCoGrading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.SkyBlue),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Mở Hàng đợi Duyệt điểm")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiCard(
+    title: String,
+    value: String,
+    subtitle: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    SoftCard(modifier = modifier, padding = 14.dp) {
+        Text(text = title, style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall,
+            color = accent,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = AilangPalette.MutedSlate)
+    }
+}
+
+@Composable
+private fun CoGradingTab(
+    uiState: AdminUiState,
+    onChangeQueueStatus: (String) -> Unit,
+    onApprove: (submissionId: String, score: Double, feedback: String) -> Unit,
+) {
+    val assignmentMap = remember(uiState.assignments) {
+        uiState.assignments.associateBy { it.assignmentId }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = uiState.queueStatus == "AI_PROCESSED",
+                    onClick = { onChangeQueueStatus("AI_PROCESSED") },
+                    label = { Text("Chờ duyệt") },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AilangPalette.Cobalt,
+                        selectedLabelColor = Color.White,
+                        containerColor = AilangPalette.PureWhite,
+                    ),
+                    border = null,
+                )
+                FilterChip(
+                    selected = uiState.queueStatus == "ADMIN_APPROVED",
+                    onClick = { onChangeQueueStatus("ADMIN_APPROVED") },
+                    label = { Text("Đã duyệt") },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AilangPalette.Mint,
+                        selectedLabelColor = Color.White,
+                        containerColor = AilangPalette.PureWhite,
+                    ),
+                    border = null,
+                )
+            }
+        }
+
+        if (uiState.submissions.isEmpty()) {
+            item {
+                SoftCard {
+                    Text(
+                        text = "Không có bài nộp nào trong mục này",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AilangPalette.SlateInk,
+                    )
+                }
+            }
+        } else {
+            items(uiState.submissions, key = { it.submissionId }) { sub ->
+                CoGradingSubmissionCard(
+                    submission = sub,
+                    assignment = assignmentMap[sub.assignmentId],
+                    onApprove = onApprove,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoGradingSubmissionCard(
+    submission: Submission,
+    assignment: Assignment?,
+    onApprove: (submissionId: String, score: Double, feedback: String) -> Unit,
+) {
+    var scoreText by remember(submission.submissionId, submission.aiScore) {
+        mutableStateOf((submission.lecturerScore ?: submission.aiScore ?: 75.0).let { "%.1f".format(it) })
+    }
+    var feedbackText by remember(submission.submissionId, submission.lecturerFeedback) {
+        mutableStateOf(submission.lecturerFeedback ?: "")
+    }
+
+    val phonemes = remember(submission.aiFeedbackJson) {
+        parsePhonemesFromFeedback(submission.aiFeedbackJson)
+    }
+
+    SoftCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SoftPill(
+                text = assignment?.skillType?.name ?: "SUBMISSION",
+                backgroundColor = AilangPalette.SoftCobaltBg,
+                textColor = AilangPalette.Cobalt,
+            )
+            SoftPill(
+                text = submission.aiScore?.let { "AI: ${"%.1f".format(it)} đ" } ?: "Chưa chấm",
+                backgroundColor = AilangPalette.SoftSkyBg,
+                textColor = AilangPalette.SkyInk,
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = assignment?.title ?: "Bài tập #${submission.submissionId.take(8)}",
+            style = MaterialTheme.typography.titleSmall,
+            color = AilangPalette.SlateInk,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(AilangPalette.PearlCanvas)
+                .padding(10.dp),
+        ) {
+            Text(
+                text = submission.studentAnswer,
+                style = MaterialTheme.typography.bodySmall,
+                color = AilangPalette.SlateInk,
+            )
+        }
+
+        if (phonemes.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            InteractivePhonemeRow(phonemes = phonemes)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        if (submission.status == SubmissionStatus.ADMIN_APPROVED) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SoftPill(
+                    text = "Điểm cuối: ${submission.finalScore?.let { "%.1f".format(it) } ?: "—"}",
+                    backgroundColor = AilangPalette.MintBg,
+                    textColor = AilangPalette.MintInk,
+                )
+                submission.interRaterAgreement?.let { diff ->
+                    SoftPill(
+                        text = "Lệch: ${"%.1f".format(diff)} đ",
+                        backgroundColor = if (diff <= 15.0) AilangPalette.MintBg else AilangPalette.CoralBg,
+                        textColor = if (diff <= 15.0) AilangPalette.MintInk else AilangPalette.CoralInk,
+                    )
+                }
+            }
+            if (!submission.lecturerFeedback.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Nhận xét: ${submission.lecturerFeedback}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AilangPalette.MutedSlate,
+                )
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = scoreText,
+                    onValueChange = { scoreText = it },
+                    label = { Text("Điểm GV") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.width(110.dp),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                OutlinedTextField(
+                    value = feedbackText,
+                    onValueChange = { feedbackText = it },
+                    label = { Text("Nhận xét") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    val parsed = scoreText.replace(",", ".").toDoubleOrNull()
+                    if (parsed != null) {
+                        onApprove(submission.submissionId, parsed, feedbackText)
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Mint),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Duyệt điểm chính thức", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContentTab(
+    uiState: AdminUiState,
+    onCreateAssignment: (SkillType, String, String, String, String) -> Unit,
+    onDeleteAssignment: (String) -> Unit,
+    onCreateLearningItem: (String, String, String, String) -> Unit,
+    onDeleteLearningItem: (String) -> Unit,
+) {
+    var contentMode by remember { mutableIntStateOf(0) } // 0 = Bài tập, 1 = Thẻ IPA
+    var showCreateForm by remember { mutableStateOf(false) }
+
+    var skill by remember { mutableStateOf(SkillType.WRITING) }
+    var level by remember { mutableStateOf("B1") }
+    var title by remember { mutableStateOf("") }
+    var prompt by remember { mutableStateOf("") }
+    var refText by remember { mutableStateOf("") }
+
+    var itemText by remember { mutableStateOf("") }
+    var itemIpa by remember { mutableStateOf("") }
+    var itemTopic by remember { mutableStateOf("general") }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = contentMode == 0,
+                    onClick = { contentMode = 0; showCreateForm = false },
+                    label = { Text("Bài tập (${uiState.assignments.size})") },
+                    shape = RoundedCornerShape(999.dp),
+                    border = null,
+                )
+                FilterChip(
+                    selected = contentMode == 1,
+                    onClick = { contentMode = 1; showCreateForm = false },
+                    label = { Text("Thẻ IPA (${uiState.learningItems.size})") },
+                    shape = RoundedCornerShape(999.dp),
+                    border = null,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Surface(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showCreateForm = !showCreateForm },
+                    color = AilangPalette.Cobalt,
+                    shape = CircleShape,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Thêm mới",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp),
+                    )
+                }
+            }
+        }
+
+        if (showCreateForm) {
+            item {
+                SoftCard {
+                    Text(
+                        text = if (contentMode == 0) "Thêm Bài tập mới" else "Thêm Thẻ IPA mới",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AilangPalette.SlateInk,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Độ khó (CEFR):", style = MaterialTheme.typography.labelSmall, color = AilangPalette.MutedSlate)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("A1", "A2", "B1", "B2", "C1", "C2")) { lv ->
+                            val tier = DifficultyTier.fromCefr(lv)
+                            FilterChip(
+                                selected = level == lv,
+                                onClick = { level = lv },
+                                label = { Text("${tier.label} ($lv)") },
+                                shape = RoundedCornerShape(999.dp),
+                                border = null,
+                            )
+                        }
+                    }
+
+                    if (contentMode == 0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(SkillType.entries) { sk ->
+                                FilterChip(
+                                    selected = skill == sk,
+                                    onClick = { skill = sk },
+                                    label = { Text(sk.name) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = null,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("Tiêu đề bài tập") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = prompt,
+                            onValueChange = { prompt = it },
+                            label = { Text("Đề bài / Hướng dẫn") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = refText,
+                            onValueChange = { refText = it },
+                            label = { Text("Đáp án chuẩn / Chủ đề (Rubric)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                onCreateAssignment(skill, title, prompt, level, refText)
+                                title = ""; prompt = ""; refText = ""; showCreateForm = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Lưu bài tập")
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = itemText,
+                            onValueChange = { itemText = it },
+                            label = { Text("Câu / Từ tiếng Anh") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = itemIpa,
+                            onValueChange = { itemIpa = it },
+                            label = { Text("Phiên âm IPA") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = itemTopic,
+                            onValueChange = { itemTopic = it },
+                            label = { Text("Chủ đề") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                onCreateLearningItem(itemText, itemIpa, level, itemTopic)
+                                itemText = ""; itemIpa = ""; showCreateForm = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Lưu thẻ IPA")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (contentMode == 0) {
+            items(uiState.assignments, key = { it.assignmentId }) { asg ->
+                SoftCard(padding = 14.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SoftPill(asg.skillType.name, AilangPalette.SoftCobaltBg, AilangPalette.Cobalt)
+                                SoftPill("${asg.difficultyTier.label} • ${asg.difficultyLevel}", AilangPalette.SoftSkyBg, AilangPalette.SkyInk)
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(asg.title, style = MaterialTheme.typography.titleSmall, color = AilangPalette.SlateInk)
+                            Text(
+                                asg.contentPrompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AilangPalette.MutedSlate,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { onDeleteAssignment(asg.assignmentId) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = AilangPalette.Coral)
+                        }
+                    }
+                }
+            }
+        } else {
+            items(uiState.learningItems, key = { it.itemId }) { li ->
+                val tier = DifficultyTier.fromCefr(li.difficultyLevel)
+                SoftCard(padding = 14.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SoftPill("${tier.label} • ${li.difficultyLevel}", AilangPalette.SoftCobaltBg, AilangPalette.Cobalt)
+                                SoftPill(li.topicTag, AilangPalette.SoftMist, AilangPalette.MutedSlate)
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(li.contentText, style = MaterialTheme.typography.titleSmall, color = AilangPalette.SlateInk)
+                            Text(
+                                li.ipaTranscription,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = IpaFontFamily,
+                                color = AilangPalette.SkyInk,
+                            )
+                        }
+                        IconButton(onClick = { onDeleteLearningItem(li.itemId) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = AilangPalette.Coral)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsersTab(
+    users: List<User>,
+    onUpdateUser: (userId: String, role: UserRole?, isActive: Boolean?, currentLevel: String?) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(users, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) users else users.filter {
+            it.fullName.lowercase().contains(q) || it.email.lowercase().contains(q)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                label = { Text("Tìm tên hoặc email") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            )
+        }
+
+        items(filtered, key = { it.userId }) { user ->
+            SoftCard(padding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(user.fullName, style = MaterialTheme.typography.titleSmall, color = AilangPalette.SlateInk)
+                        Text(user.email, style = MaterialTheme.typography.bodySmall, color = AilangPalette.MutedSlate)
+                    }
+                    Switch(
+                        checked = user.isActive,
+                        onCheckedChange = { active ->
+                            onUpdateUser(user.userId, null, active, null)
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(UserRole.entries) { roleOpt ->
+                        FilterChip(
+                            selected = user.role == roleOpt,
+                            onClick = {
+                                if (user.role != roleOpt) {
+                                    onUpdateUser(user.userId, roleOpt, null, null)
+                                }
+                            },
+                            label = { Text(roleOpt.name) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("A1", "A2", "B1", "B2", "C1", "C2")) { lvOpt ->
+                        FilterChip(
+                            selected = user.currentLevel.equals(lvOpt, ignoreCase = true),
+                            onClick = {
+                                if (!user.currentLevel.equals(lvOpt, ignoreCase = true)) {
+                                    onUpdateUser(user.userId, null, null, lvOpt)
+                                }
+                            },
+                            label = { Text(lvOpt) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parsePhonemesFromFeedback(aiFeedbackJson: String): List<PhonemeDiagnostic> {
+    return runCatching {
+        val root = JsonParser.parseString(aiFeedbackJson).asJsonObject
+        val arr = root.getAsJsonArray("phonemes") ?: return emptyList()
+        arr.map { elem ->
+            val obj = elem.asJsonObject
+            PhonemeDiagnostic(
+                word = obj.get("word")?.asString ?: "",
+                expected = obj.get("expected")?.asString ?: "",
+                actual = obj.get("actual")?.asString ?: "",
+                gop = obj.get("gop")?.asDouble ?: 0.0,
+                startTs = obj.get("start_ts")?.asDouble ?: 0.0,
+                endTs = obj.get("end_ts")?.asDouble ?: 0.0,
+                color = runCatching {
+                    PhonemeColor.valueOf(obj.get("color")?.asString ?: "YELLOW")
+                }.getOrDefault(PhonemeColor.YELLOW),
+                isError = obj.get("is_error")?.asBoolean ?: false,
+            )
+        }
+    }.getOrDefault(emptyList())
+}

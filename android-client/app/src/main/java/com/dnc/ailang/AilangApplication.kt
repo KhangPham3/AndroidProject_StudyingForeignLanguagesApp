@@ -2,6 +2,7 @@ package com.dnc.ailang
 
 import android.app.Application
 import com.dnc.ailang.data.audio.AmericanTtsManager
+import com.dnc.ailang.data.audio.PcmAudioPlayer
 import com.dnc.ailang.data.local.AilangDatabase
 import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.remote.ApiService
@@ -9,9 +10,11 @@ import com.dnc.ailang.data.remote.AuthInterceptor
 import com.dnc.ailang.data.remote.DynamicBaseUrlInterceptor
 import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.SpeechWebSocketClient
+import com.dnc.ailang.data.repository.AdminRepositoryImpl
 import com.dnc.ailang.data.repository.AssignmentRepositoryImpl
 import com.dnc.ailang.data.repository.AuthRepositoryImpl
 import com.dnc.ailang.data.repository.StudyRepositoryImpl
+import com.dnc.ailang.domain.repository.AdminRepository
 import com.dnc.ailang.domain.repository.AssignmentRepository
 import com.dnc.ailang.domain.repository.AuthRepository
 import com.dnc.ailang.domain.repository.StudyRepository
@@ -40,12 +43,16 @@ class AilangApplication : Application() {
         private set
     lateinit var ttsManager: AmericanTtsManager
         private set
+    lateinit var pcmAudioPlayer: PcmAudioPlayer
+        private set
 
     lateinit var authRepository: AuthRepository
         private set
     lateinit var studyRepository: StudyRepository
         private set
     lateinit var assignmentRepository: AssignmentRepository
+        private set
+    lateinit var adminRepository: AdminRepository
         private set
 
     override fun onCreate() {
@@ -74,10 +81,12 @@ class AilangApplication : Application() {
         speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore)
         serverAutoDiscoverer = ServerAutoDiscoverer(tokenStore)
         ttsManager = AmericanTtsManager(this)
+        pcmAudioPlayer = PcmAudioPlayer()
 
         authRepository = AuthRepositoryImpl(apiService, tokenStore, database, serverAutoDiscoverer)
-        studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore)
-        assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore)
+        studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore, serverAutoDiscoverer)
+        assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore, serverAutoDiscoverer)
+        adminRepository = AdminRepositoryImpl(apiService, serverAutoDiscoverer)
 
         // Warm-discover reachable backend on emulator host or Wi-Fi LAN silently in background
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dnc.ailang.data.audio.AmericanTtsManager
 import com.dnc.ailang.data.audio.AudioRecorderManager
+import com.dnc.ailang.data.audio.PcmAudioPlayer
 import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.domain.model.Assignment
+import com.dnc.ailang.domain.model.DifficultyTier
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.domain.model.SpeechAssessmentResult
 import com.dnc.ailang.domain.model.Submission
@@ -23,6 +25,8 @@ import kotlinx.coroutines.launch
 
 data class AssignmentsUiState(
     val selectedSkill: SkillType? = null,
+    val selectedTier: DifficultyTier? = null,
+    val allAssignments: List<Assignment> = emptyList(),
     val assignments: List<Assignment> = emptyList(),
     val submissions: List<Submission> = emptyList(),
     val selectedAssignment: Assignment? = null,
@@ -32,6 +36,8 @@ data class AssignmentsUiState(
     val isRecordingSpeaking: Boolean = false,
     val isWaitingSpeakingResult: Boolean = false,
     val speakingAmplitude: Float = 0f,
+    val hasRecordedAudio: Boolean = false,
+    val isPlayingRecording: Boolean = false,
     val speakingPartial: String = "",
     val speakingResult: SpeechAssessmentResult? = null,
     val statusMessage: String? = null,
@@ -44,6 +50,7 @@ class AssignmentsViewModel(
     private val ttsManager: AmericanTtsManager,
     private val audioRecorderManager: AudioRecorderManager,
     private val speechWebSocketClient: SpeechWebSocketClient,
+    private val pcmAudioPlayer: PcmAudioPlayer,
 ) : ViewModel() {
 
     private val selectedSkillFlow = MutableStateFlow<SkillType?>(null)
@@ -57,7 +64,12 @@ class AssignmentsViewModel(
             selectedSkillFlow
                 .flatMapLatest { skill -> submitAssignmentUseCase.observeAssignments(skill) }
                 .collect { list ->
-                    _uiState.update { it.copy(assignments = list) }
+                    _uiState.update { state ->
+                        state.copy(
+                            allAssignments = list,
+                            assignments = filterByTier(list, state.selectedTier),
+                        )
+                    }
                 }
         }
         viewModelScope.launch {
@@ -75,7 +87,16 @@ class AssignmentsViewModel(
                 _uiState.update { it.copy(isPlayingAudio = speaking) }
             }
         }
+        viewModelScope.launch {
+            pcmAudioPlayer.isPlaying.collect { playing ->
+                _uiState.update { it.copy(isPlayingRecording = playing) }
+            }
+        }
         refreshAll()
+    }
+
+    private fun filterByTier(items: List<Assignment>, tier: DifficultyTier?): List<Assignment> {
+        return if (tier == null) items else items.filter { it.difficultyTier == tier }
     }
 
     fun selectSkill(skill: SkillType?) {
@@ -83,8 +104,19 @@ class AssignmentsViewModel(
         _uiState.update { it.copy(selectedSkill = skill) }
     }
 
+    fun selectTier(tier: DifficultyTier?) {
+        _uiState.update { state ->
+            state.copy(
+                selectedTier = tier,
+                assignments = filterByTier(state.allAssignments, tier),
+            )
+        }
+    }
+
     fun selectAssignment(assignment: Assignment?) {
         ttsManager.stop()
+        pcmAudioPlayer.stop()
+        audioRecorderManager.clearRecordedPcm()
         if (_uiState.value.isRecordingSpeaking) {
             audioRecorderManager.stopStreaming()
             recordingJob?.cancel()
@@ -96,6 +128,7 @@ class AssignmentsViewModel(
                 isRecordingSpeaking = false,
                 isWaitingSpeakingResult = false,
                 speakingAmplitude = 0f,
+                hasRecordedAudio = false,
                 speakingPartial = "",
                 speakingResult = null,
             )
@@ -117,6 +150,7 @@ class AssignmentsViewModel(
     }
 
     fun playPromptAudio(assignment: Assignment, slow: Boolean = false) {
+        pcmAudioPlayer.stop()
         if (!ttsManager.isReady.value) {
             _uiState.update { it.copy(statusMessage = "Thiết bị chưa sẵn sàng bộ đọc tiếng Anh Mỹ (TTS)") }
             return
@@ -129,6 +163,17 @@ class AssignmentsViewModel(
         ttsManager.stop()
     }
 
+    fun togglePlayRecording() {
+        if (_uiState.value.isPlayingRecording) {
+            pcmAudioPlayer.stop()
+            return
+        }
+        val pcm = audioRecorderManager.getLastRecordedPcm()
+        if (pcm.size < 320) return
+        ttsManager.stop()
+        pcmAudioPlayer.play(pcm)
+    }
+
     fun startSpeakingAssignment() {
         val assignment = _uiState.value.selectedAssignment ?: return
         val token = authRepository.getCachedToken()
@@ -138,11 +183,14 @@ class AssignmentsViewModel(
         }
 
         ttsManager.stop()
+        pcmAudioPlayer.stop()
+        audioRecorderManager.clearRecordedPcm()
         _uiState.update {
             it.copy(
                 isRecordingSpeaking = true,
                 isWaitingSpeakingResult = false,
                 speakingAmplitude = 0f,
+                hasRecordedAudio = false,
                 speakingPartial = "",
                 speakingResult = null,
                 statusMessage = null,
@@ -158,11 +206,13 @@ class AssignmentsViewModel(
                 }
 
                 override fun onFinalAssessment(result: SpeechAssessmentResult) {
+                    val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
                     _uiState.update {
                         it.copy(
                             isRecordingSpeaking = false,
                             isWaitingSpeakingResult = false,
                             speakingAmplitude = 0f,
+                            hasRecordedAudio = hasPcm,
                             speakingResult = result,
                             statusMessage = "Đã nộp bài Nói & AI chấm: %.1f/100 (Chờ Giảng viên Co-Grading)".format(
                                 result.scores.overall
@@ -175,11 +225,13 @@ class AssignmentsViewModel(
                 }
 
                 override fun onError(message: String) {
+                    val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
                     _uiState.update {
                         it.copy(
                             isRecordingSpeaking = false,
                             isWaitingSpeakingResult = false,
                             speakingAmplitude = 0f,
+                            hasRecordedAudio = hasPcm,
                             statusMessage = message,
                         )
                     }
@@ -189,6 +241,7 @@ class AssignmentsViewModel(
 
         recordingJob = viewModelScope.launch {
             audioRecorderManager.startStreaming(
+                autoStopOnSilence = true,
                 onError = { err ->
                     _uiState.update {
                         it.copy(isRecordingSpeaking = false, speakingAmplitude = 0f, statusMessage = err)
@@ -196,6 +249,9 @@ class AssignmentsViewModel(
                 },
                 onAmplitude = { amp ->
                     _uiState.update { it.copy(speakingAmplitude = amp) }
+                },
+                onAutoStop = {
+                    viewModelScope.launch { stopSpeakingAssignment() }
                 },
                 onChunk = { chunk ->
                     speechWebSocketClient.sendPcmChunk(chunk)
@@ -205,26 +261,33 @@ class AssignmentsViewModel(
     }
 
     fun stopSpeakingAssignment() {
+        if (!_uiState.value.isRecordingSpeaking) return
         audioRecorderManager.stopStreaming()
         recordingJob?.cancel()
         recordingJob = null
         speechWebSocketClient.sendEndOfStream()
+        val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
         _uiState.update {
-            it.copy(isRecordingSpeaking = false, isWaitingSpeakingResult = true, speakingAmplitude = 0f)
+            it.copy(
+                isRecordingSpeaking = false,
+                isWaitingSpeakingResult = true,
+                hasRecordedAudio = hasPcm,
+                speakingAmplitude = 0f,
+            )
         }
     }
 
     fun submitAnswer(assignmentId: String, answer: String) {
         if (answer.isBlank()) return
         ttsManager.stop()
+        pcmAudioPlayer.stop()
         viewModelScope.launch {
             val res = submitAssignmentUseCase(assignmentId, answer.trim())
-            res.onSuccess {
-                val offline = _uiState.value.pendingSyncCount > 0
+            res.onSuccess { submitted ->
                 _uiState.update {
                     it.copy(
                         selectedAssignment = null,
-                        statusMessage = if (offline) {
+                        statusMessage = if (!submitted.isSynced) {
                             "Đã lưu nháp ngoại tuyến, sẽ tự đồng bộ khi có mạng."
                         } else {
                             "Đã nộp bài! AI đang chấm điểm bất đồng bộ (202 Accepted)."
@@ -255,6 +318,7 @@ class AssignmentsViewModel(
     override fun onCleared() {
         super.onCleared()
         audioRecorderManager.stopStreaming()
+        pcmAudioPlayer.stop()
         speechWebSocketClient.close()
         ttsManager.stop()
     }

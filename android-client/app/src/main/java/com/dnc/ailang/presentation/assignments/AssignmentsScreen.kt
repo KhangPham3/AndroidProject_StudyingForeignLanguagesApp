@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Stop
@@ -46,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dnc.ailang.domain.model.Assignment
+import com.dnc.ailang.domain.model.DifficultyTier
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.presentation.components.AnimatedScoreRing
 import com.dnc.ailang.presentation.components.FluidWaveform
@@ -88,10 +91,12 @@ fun AssignmentsScreen(
         uiState = uiState,
         onRefreshAll = viewModel::refreshAll,
         onSelectSkill = viewModel::selectSkill,
+        onSelectTier = viewModel::selectTier,
         onSelectAssignment = viewModel::selectAssignment,
         onPlayPromptAudio = { assignment, slow ->
             if (uiState.isPlayingAudio) viewModel.stopAudio() else viewModel.playPromptAudio(assignment, slow)
         },
+        onTogglePlayRecording = viewModel::togglePlayRecording,
         onStartOrStopSpeaking = {
             if (uiState.isRecordingSpeaking) {
                 viewModel.stopSpeakingAssignment()
@@ -110,8 +115,10 @@ fun AssignmentsContent(
     uiState: AssignmentsUiState,
     onRefreshAll: () -> Unit,
     onSelectSkill: (SkillType?) -> Unit,
+    onSelectTier: (DifficultyTier?) -> Unit,
     onSelectAssignment: (Assignment?) -> Unit,
     onPlayPromptAudio: (Assignment, Boolean) -> Unit,
+    onTogglePlayRecording: () -> Unit,
     onStartOrStopSpeaking: () -> Unit,
     onSubmitAnswer: (assignmentId: String, answer: String) -> Unit,
 ) {
@@ -131,6 +138,7 @@ fun AssignmentsContent(
                 uiState = uiState,
                 onBack = { onSelectAssignment(null) },
                 onPlayPromptAudio = onPlayPromptAudio,
+                onTogglePlayRecording = onTogglePlayRecording,
                 onStartOrStopSpeaking = onStartOrStopSpeaking,
                 onSubmitAnswer = onSubmitAnswer,
             )
@@ -253,11 +261,45 @@ fun AssignmentsContent(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = uiState.selectedTier == null,
+                            onClick = { onSelectTier(null) },
+                            label = { Text("Tất cả độ khó") },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.SkyBlue,
+                                selectedLabelColor = Color.White,
+                                containerColor = AilangPalette.PureWhite,
+                            ),
+                            border = null,
+                        )
+                    }
+                    items(DifficultyTier.entries) { tier ->
+                        FilterChip(
+                            selected = uiState.selectedTier == tier,
+                            onClick = { onSelectTier(tier) },
+                            label = { Text("${tier.label} (${tier.rangeLabel})") },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.SkyBlue,
+                                selectedLabelColor = Color.White,
+                                containerColor = AilangPalette.PureWhite,
+                            ),
+                            border = null,
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(uiState.assignments, key = { it.assignmentId }) { assignment ->
                         val (bg, fg) = skillColors(assignment.skillType)
+                        val (tierBg, tierFg) = tierColors(assignment.difficultyTier)
                         SoftCard(
                             padding = 14.dp,
                             onClick = { onSelectAssignment(assignment) },
@@ -282,6 +324,22 @@ fun AssignmentsContent(
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        SoftPill(
+                                            text = "${assignment.difficultyTier.label} • ${assignment.difficultyLevel}",
+                                            backgroundColor = tierBg,
+                                            textColor = tierFg,
+                                        )
+                                        Text(
+                                            text = skillLabel(assignment.skillType),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AilangPalette.MutedSlate,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = assignment.title,
                                         style = MaterialTheme.typography.titleSmall,
@@ -345,6 +403,7 @@ private fun AssignmentWorkspace(
     uiState: AssignmentsUiState,
     onBack: () -> Unit,
     onPlayPromptAudio: (Assignment, Boolean) -> Unit,
+    onTogglePlayRecording: () -> Unit,
     onStartOrStopSpeaking: () -> Unit,
     onSubmitAnswer: (assignmentId: String, answer: String) -> Unit,
 ) {
@@ -379,6 +438,12 @@ private fun AssignmentWorkspace(
                 )
             }
             SoftPill(text = skillLabel(assignment.skillType), backgroundColor = skillBg, textColor = skillFg)
+            val (tBg, tFg) = tierColors(assignment.difficultyTier)
+            SoftPill(
+                text = "${assignment.difficultyTier.label} • ${assignment.difficultyLevel}",
+                backgroundColor = tBg,
+                textColor = tFg,
+            )
             Spacer(modifier = Modifier.weight(1f))
             if (assignment.skillType == SkillType.SPEAKING) {
                 IconButton(
@@ -529,13 +594,34 @@ private fun AssignmentWorkspace(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = when {
-                            uiState.isRecordingSpeaking -> "Đang ghi âm... Chạm để nộp bài"
+                            uiState.isRecordingSpeaking -> "Đang ghi âm (tự dừng sau 1.5s im lặng)..."
                             uiState.isWaitingSpeakingResult -> "Đang chấm phát âm..."
                             else -> "Chạm để ghi âm & nộp bài"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (uiState.isRecordingSpeaking) AilangPalette.CoralInk else AilangPalette.MutedSlate,
                     )
+
+                    AnimatedVisibility(visible = uiState.hasRecordedAudio && !uiState.isRecordingSpeaking) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onTogglePlayRecording,
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isPlayingRecording) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = "Nghe lại giọng nói",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (uiState.isPlayingRecording) "Dừng phát" else "Nghe lại giọng của bạn",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
 
                     AnimatedVisibility(visible = uiState.speakingPartial.isNotBlank()) {
                         Text(
@@ -695,4 +781,10 @@ private fun skillColors(skill: SkillType): Pair<Color, Color> = when (skill) {
     SkillType.LISTENING -> AilangPalette.AmberBg to AilangPalette.AmberInk
     SkillType.READING -> AilangPalette.MintBg to AilangPalette.MintInk
     SkillType.WRITING -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt
+}
+
+private fun tierColors(tier: DifficultyTier): Pair<Color, Color> = when (tier) {
+    DifficultyTier.EASY -> AilangPalette.MintBg to AilangPalette.MintInk
+    DifficultyTier.NORMAL -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt
+    DifficultyTier.HARD -> AilangPalette.CoralBg to AilangPalette.CoralInk
 }

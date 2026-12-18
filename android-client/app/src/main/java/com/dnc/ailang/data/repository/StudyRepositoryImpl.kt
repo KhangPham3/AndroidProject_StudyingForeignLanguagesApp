@@ -13,6 +13,7 @@ import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.local.UserMemoryStateEntity
 import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.ReviewRequestDto
+import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.domain.model.DailyPlanItem
 import com.dnc.ailang.domain.model.LearningItem
 import com.dnc.ailang.domain.model.MemoryState
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 
@@ -33,6 +35,7 @@ class StudyRepositoryImpl(
     private val apiService: ApiService,
     private val learningDao: LearningDao,
     private val tokenStore: TokenStore,
+    private val serverAutoDiscoverer: ServerAutoDiscoverer? = null,
     private val gson: Gson = Gson(),
 ) : StudyRepository {
 
@@ -78,7 +81,15 @@ class StudyRepositoryImpl(
 
     override suspend fun refreshDailyPlan(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val resp = apiService.getDailyPlan()
+            val resp = try {
+                apiService.getDailyPlan()
+            } catch (ioe: IOException) {
+                if (serverAutoDiscoverer?.discoverAndSave() != null) {
+                    apiService.getDailyPlan()
+                } else {
+                    throw ioe
+                }
+            }
             if (!resp.isSuccessful || resp.body() == null) {
                 error("Failed to fetch daily plan (${resp.code()})")
             }

@@ -99,6 +99,8 @@ class AuthRepositoryImpl(
 
     override fun getCachedToken(): String? = tokenStore.getToken()
     override fun getCachedUserId(): String? = tokenStore.getUserId()
+    override fun getCachedRole(): String? = tokenStore.getRole()
+    override fun getCachedFullName(): String? = tokenStore.getFullName()
     override fun getServerUrl(): String = tokenStore.getServerBaseUrl()
     override fun updateServerUrl(rawInput: String): Result<String> = tokenStore.saveServerBaseUrl(rawInput)
 

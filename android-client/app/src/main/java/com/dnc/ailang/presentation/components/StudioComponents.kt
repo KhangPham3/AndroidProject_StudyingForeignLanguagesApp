@@ -62,14 +62,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dnc.ailang.domain.model.PhonemeColor
 import com.dnc.ailang.domain.model.PhonemeDiagnostic
 import com.dnc.ailang.presentation.theme.AilangPalette
+import com.dnc.ailang.presentation.theme.IpaFontFamily
 
 @Composable
 fun SoftCard(
@@ -339,65 +342,174 @@ fun AnimatedScoreRing(
     }
 }
 
+private data class WordPhonemeGroup(
+    val word: String,
+    val phonemes: List<PhonemeDiagnostic>,
+    val worstColor: PhonemeColor,
+)
+
+private fun groupPhonemesByWord(phonemes: List<PhonemeDiagnostic>): List<WordPhonemeGroup> {
+    if (phonemes.isEmpty()) return emptyList()
+    val groups = mutableListOf<WordPhonemeGroup>()
+    val currentList = mutableListOf<PhonemeDiagnostic>()
+    var currentWord = phonemes.first().word
+
+    fun flush() {
+        if (currentList.isEmpty()) return
+        val worst = when {
+            currentList.any { it.color == PhonemeColor.RED } -> PhonemeColor.RED
+            currentList.any { it.color == PhonemeColor.YELLOW } -> PhonemeColor.YELLOW
+            else -> PhonemeColor.GREEN
+        }
+        groups += WordPhonemeGroup(
+            word = currentWord.trimEnd('.', ',', '!', '?', ';', ':', '"', '\'').ifBlank { currentWord },
+            phonemes = currentList.toList(),
+            worstColor = worst,
+        )
+        currentList.clear()
+    }
+
+    for (ph in phonemes) {
+        if (ph.word != currentWord && currentList.isNotEmpty()) {
+            flush()
+            currentWord = ph.word
+        }
+        currentList += ph
+    }
+    flush()
+    return groups
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InteractivePhonemeRow(
     phonemes: List<PhonemeDiagnostic>,
     modifier: Modifier = Modifier,
 ) {
+    val wordGroups = remember(phonemes) { groupPhonemesByWord(phonemes) }
     var selectedIdx by remember(phonemes) { mutableStateOf<Int?>(null) }
+    val errorWords = remember(wordGroups) {
+        wordGroups.filter { it.worstColor == PhonemeColor.RED }.map { it.word }.distinct().take(3)
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
+        if (errorWords.isNotEmpty()) {
+            SoftPill(
+                text = "Cần cải thiện: ${errorWords.joinToString(", ")}",
+                backgroundColor = AilangPalette.CoralBg,
+                textColor = AilangPalette.CoralInk,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            phonemes.forEachIndexed { idx, ph ->
-                val (bg, fg) = when (ph.color) {
+            wordGroups.forEachIndexed { idx, group ->
+                val (bg, fg) = when (group.worstColor) {
                     PhonemeColor.GREEN -> AilangPalette.MintBg to AilangPalette.MintInk
                     PhonemeColor.YELLOW -> AilangPalette.AmberBg to AilangPalette.AmberInk
                     PhonemeColor.RED -> AilangPalette.CoralBg to AilangPalette.CoralInk
                 }
                 val isSelected = selectedIdx == idx
-                Box(
+                val ipaText = remember(group, isSelected) {
+                    buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = if (isSelected) Color.White.copy(alpha = 0.85f) else AilangPalette.MutedSlate,
+                            )
+                        ) {
+                            append("/")
+                        }
+                        group.phonemes.forEach { ph ->
+                            val phColor = if (isSelected) {
+                                Color.White
+                            } else {
+                                when (ph.color) {
+                                    PhonemeColor.GREEN -> AilangPalette.MintInk
+                                    PhonemeColor.YELLOW -> AilangPalette.AmberInk
+                                    PhonemeColor.RED -> AilangPalette.CoralInk
+                                }
+                            }
+                            withStyle(SpanStyle(color = phColor, fontWeight = FontWeight.SemiBold)) {
+                                append(ph.expected)
+                            }
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = if (isSelected) Color.White.copy(alpha = 0.85f) else AilangPalette.MutedSlate,
+                            )
+                        ) {
+                            append("/")
+                        }
+                    }
+                }
+
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (isSelected) fg else bg)
                         .clickable { selectedIdx = if (isSelected) null else idx }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "${ph.word} /${ph.expected}/",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
+                        text = group.word,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         color = if (isSelected) Color.White else fg,
+                    )
+                    Text(
+                        text = ipaText,
+                        fontSize = 11.sp,
+                        fontFamily = IpaFontFamily,
                     )
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = selectedIdx != null && selectedIdx in phonemes.indices,
+            visible = selectedIdx != null && selectedIdx in wordGroups.indices,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
             selectedIdx?.let { idx ->
-                val ph = phonemes[idx]
+                val group = wordGroups[idx]
+                val issuePhonemes = group.phonemes.filter { it.color != PhonemeColor.GREEN }
                 Spacer(modifier = Modifier.height(8.dp))
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(AilangPalette.SoftMist)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "${ph.word}: chuẩn /${ph.expected}/ • bạn đọc /${ph.actual}/ • GOP ${"%.2f".format(ph.gop)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        text = "${group.word}  /${group.phonemes.joinToString("") { it.expected }}/",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = IpaFontFamily,
+                        fontWeight = FontWeight.Bold,
                         color = AilangPalette.SlateInk,
                     )
+                    if (issuePhonemes.isEmpty()) {
+                        Text(
+                            text = "Phát âm chuẩn tất cả ${group.phonemes.size} âm vị.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AilangPalette.MintInk,
+                        )
+                    } else {
+                        issuePhonemes.forEach { ph ->
+                            val ink = if (ph.color == PhonemeColor.RED) AilangPalette.CoralInk else AilangPalette.AmberInk
+                            Text(
+                                text = "• chuẩn /${ph.expected}/ → bạn đọc /${ph.actual}/ (GOP ${"%.2f".format(ph.gop)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = IpaFontFamily,
+                                color = ink,
+                            )
+                        }
+                    }
                 }
             }
         }

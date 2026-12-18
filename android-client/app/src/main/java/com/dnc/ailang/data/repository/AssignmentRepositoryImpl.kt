@@ -11,6 +11,7 @@ import com.dnc.ailang.data.local.AssignmentEntity
 import com.dnc.ailang.data.local.SubmissionEntity
 import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.remote.ApiService
+import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.SubmissionCreateDto
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.SkillType
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 
@@ -30,6 +32,7 @@ class AssignmentRepositoryImpl(
     private val apiService: ApiService,
     private val assignmentDao: AssignmentDao,
     private val tokenStore: TokenStore,
+    private val serverAutoDiscoverer: ServerAutoDiscoverer? = null,
 ) : AssignmentRepository {
 
     override fun observeAssignments(skillType: SkillType?): Flow<List<Assignment>> {
@@ -81,7 +84,15 @@ class AssignmentRepositoryImpl(
     override suspend fun refreshAssignments(skillType: SkillType?): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val resp = apiService.getAssignments(skillType?.name)
+                val resp = try {
+                    apiService.getAssignments(skillType?.name)
+                } catch (ioe: IOException) {
+                    if (serverAutoDiscoverer?.discoverAndSave() != null) {
+                        apiService.getAssignments(skillType?.name)
+                    } else {
+                        throw ioe
+                    }
+                }
                 if (!resp.isSuccessful || resp.body() == null) {
                     error("Failed to fetch assignments (${resp.code()})")
                 }
@@ -207,6 +218,7 @@ class AssignmentRepositoryImpl(
                 studentAnswer = entity.studentAnswer,
                 status = SubmissionStatus.SUBMITTED,
                 submittedAt = entity.submittedAt,
+                isSynced = synced,
             )
         }
     }

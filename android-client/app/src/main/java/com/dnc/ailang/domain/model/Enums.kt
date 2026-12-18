@@ -31,3 +31,17 @@ enum class PhonemeColor {
     YELLOW,
     RED
 }
+
+enum class DifficultyTier(val label: String, val rangeLabel: String) {
+    EASY("Easy", "A1–A2"),
+    NORMAL("Normal", "B1–B2"),
+    HARD("Hard", "C1–C2");
+
+    companion object {
+        fun fromCefr(level: String): DifficultyTier = when (level.trim().uppercase()) {
+            "A1", "A2", "EASY" -> EASY
+            "C1", "C2", "HARD" -> HARD
+            else -> NORMAL
+        }
+    }
+}
