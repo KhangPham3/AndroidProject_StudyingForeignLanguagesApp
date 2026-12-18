@@ -11,6 +11,23 @@ require_lecturer_session()
 apply_studio_theme("Ngân hàng Bài tập & Học liệu IPA")
 
 SKILLS = ["SPEAKING", "LISTENING", "READING", "WRITING"]
+CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"]
+TIER_LABELS = {
+    "A1": ("Easy", "#ECFDF5", "#047857"),
+    "A2": ("Easy", "#ECFDF5", "#047857"),
+    "B1": ("Normal", "#EFF6FF", "#2563EB"),
+    "B2": ("Normal", "#EFF6FF", "#2563EB"),
+    "C1": ("Hard", "#FFF1F2", "#BE123C"),
+    "C2": ("Hard", "#FFF1F2", "#BE123C"),
+}
+
+
+def render_difficulty_pill(level: str) -> str:
+    lvl = (level or "B1").upper()
+    tier, bg, fg = TIER_LABELS.get(lvl, ("Normal", "#EFF6FF", "#2563EB"))
+    return f"<span class='soft-pill' style='background:{bg};color:{fg};margin-left:6px;'>{tier} • {lvl}</span>"
+
+
 SKILL_REF_TEMPLATES = {
     "SPEAKING": '{"expected_text": "I think this weather is wonderful.", "target_phonemes": ["θ", "ð"]}',
     "LISTENING": '{"accepted_answers": ["Every morning I review my flashcards"]}',
@@ -28,6 +45,12 @@ with tab_assign:
         with st.expander("Thêm bài tập mới", expanded=False):
             with st.form("create_assignment_form"):
                 skill_type = st.selectbox("Kỹ năng", SKILLS)
+                assign_level = st.selectbox(
+                    "Độ khó",
+                    CEFR_LEVELS,
+                    index=2,
+                    format_func=lambda lv: f"{TIER_LABELS[lv][0]} ({lv})",
+                )
                 title = st.text_input("Tiêu đề")
                 content_prompt = st.text_area("Đề bài")
                 media_url = st.text_input("Media URL (tùy chọn)")
@@ -35,6 +58,7 @@ with tab_assign:
                 if st.form_submit_button("Lưu bài tập", type="primary"):
                     try:
                         ref_dict = json.loads(ref_json_str) if ref_json_str.strip() else {}
+                        ref_dict["difficulty_level"] = assign_level
                         resp = safe_api_request(
                             "POST",
                             "/admin/assignments",
@@ -64,8 +88,10 @@ with tab_assign:
             with st.container(border=True):
                 cols = st.columns([5.5, 1])
                 with cols[0]:
+                    diff_lvl = str((item.get("reference_answers") or {}).get("difficulty_level") or "B1")
                     st.markdown(
-                        f"{render_skill_badge(item['skill_type'])} <span style='font-weight:600;font-size:1rem;margin-left:6px;'>{item['title']}</span>",
+                        f"{render_skill_badge(item['skill_type'])}{render_difficulty_pill(diff_lvl)} "
+                        f"<span style='font-weight:600;font-size:1rem;margin-left:6px;'>{item['title']}</span>",
                         unsafe_allow_html=True,
                     )
                     st.caption(item["content_prompt"])
@@ -114,7 +140,11 @@ with tab_items:
             i_ipa = st.text_input("Phiên âm IPA (VD: /aɪ θɪŋk/)")
             c_lv, c_tp = st.columns(2)
             with c_lv:
-                i_level = st.selectbox("Trình độ", ["A1", "A2", "B1", "B2", "C1"])
+                i_level = st.selectbox(
+                    "Trình độ",
+                    CEFR_LEVELS,
+                    format_func=lambda lv: f"{TIER_LABELS[lv][0]} ({lv})",
+                )
             with c_tp:
                 i_topic = st.text_input("Chủ đề", value="general")
             i_audio = st.text_input("Audio URL (tùy chọn)")
@@ -145,8 +175,8 @@ with tab_items:
                 c1, c2 = st.columns([5.5, 1])
                 with c1:
                     st.markdown(
-                        f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>{li['difficulty_level']}</span> "
-                        f"<span class='soft-pill' style='background:#EEF3FA;color:#64748B;margin-right:6px;'>{li['topic_tag']}</span>"
+                        f"{render_difficulty_pill(li['difficulty_level'])} "
+                        f"<span class='soft-pill' style='background:#EEF3FA;color:#64748B;margin:0 6px;'>{li['topic_tag']}</span>"
                         f"<span style='font-weight:600;'>{li['content_text']}</span>",
                         unsafe_allow_html=True,
                     )
