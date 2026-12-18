@@ -411,3 +411,84 @@ VALUES
     ('60000000-0000-0000-0000-000000000007', '50000000-0000-0000-0000-000000000011', 'weather', 'w', 'w', -0.30, 0.96, 1.08, FALSE),
     ('60000000-0000-0000-0000-000000000008', '50000000-0000-0000-0000-000000000011', 'weather', 'ɛ', 'ɛ', -1.12, 1.08, 1.22, FALSE)
 ON CONFLICT (diagnostic_id) DO NOTHING;
+
+-- ============================================================================
+-- 5. C1-C2 (HARD) LEARNING ITEMS & 3-TIER ASSIGNMENT DIFFICULTY LEVELS
+-- ============================================================================
+INSERT INTO learning_items (item_id, content_text, ipa_transcription, sample_audio_url, difficulty_level, topic_tag)
+VALUES
+    ('20000000-0000-0000-0000-000000000021', 'Simultaneous interpretability enhances algorithmic transparency.', '/ˌsaɪməlˈteɪniəs ɪnˌtɜrprɪtəˈbɪləti ɛnˈhænsɪz ˌælɡəˈrɪðmɪk trænsˈpɛrənsi/', NULL, 'C1', 'research'),
+    ('20000000-0000-0000-0000-000000000022', 'Comprehensive diagnostic feedback accelerates phonological acquisition.', '/ˌkɑmprəˈhɛnsɪv ˌdaɪəɡˈnɑstɪk ˈfidˌbæk ækˈsɛləˌreɪts ˌfoʊnəˈlɑdʒɪkəl ˌækwəˈzɪʃən/', NULL, 'C1', 'linguistics'),
+    ('20000000-0000-0000-0000-000000000023', 'Quantitative evaluation substantiates cross-linguistic generalization.', '/ˈkwɑntəˌteɪtɪv ɪˌvæljuˈeɪʃən səbˈstænʃiˌeɪts krɔs lɪŋˈɡwɪstɪk ˌdʒɛnrələˈzeɪʃən/', NULL, 'C2', 'academia'),
+    ('20000000-0000-0000-0000-000000000024', 'Sustainable technological innovation requires interdisciplinary collaboration.', '/səˈsteɪnəbəl ˌtɛknəˈlɑdʒɪkəl ˌɪnəˈveɪʃən rɪˈkwaɪrz ˌɪntərdɪˈsɪpləˌnɛri kəˌlæbəˈreɪʃən/', NULL, 'C1', 'innovation'),
+    ('20000000-0000-0000-0000-000000000025', 'Empirical evidence demonstrates substantial cognitive neuroplasticity.', '/ɛmˈpɪrɪkəl ˈɛvɪdəns ˈdɛmənˌstreɪts səbˈstænʃəl ˈkɑɡnɪtɪv ˌnʊroʊplæˈstɪsəti/', NULL, 'C2', 'neuroscience'),
+    ('20000000-0000-0000-0000-000000000026', 'Rigorous empirical methodology mitigates statistical discrepancy.', '/ˈrɪɡərəs ɛmˈpɪrɪkəl ˌmɛθəˈdɑlədʒi ˈmɪtɪˌɡeɪts stəˈtɪstɪkəl dɪˈskrɛpənsi/', NULL, 'C2', 'methodology')
+ON CONFLICT (item_id) DO NOTHING;
+
+-- Attach CEFR difficulty_level to existing 8 assignments (Easy=A1-A2, Normal=B1-B2)
+UPDATE assignments
+SET reference_answers = reference_answers || '{"difficulty_level": "A2"}'::jsonb
+WHERE assignment_id IN (
+    '30000000-0000-0000-0000-000000000001',
+    '30000000-0000-0000-0000-000000000003',
+    '30000000-0000-0000-0000-000000000005'
+) AND NOT (reference_answers ? 'difficulty_level');
+
+UPDATE assignments
+SET reference_answers = reference_answers || '{"difficulty_level": "A1"}'::jsonb
+WHERE assignment_id = '30000000-0000-0000-0000-000000000006'
+  AND NOT (reference_answers ? 'difficulty_level');
+
+UPDATE assignments
+SET reference_answers = reference_answers || '{"difficulty_level": "B1"}'::jsonb
+WHERE assignment_id IN (
+    '30000000-0000-0000-0000-000000000002',
+    '30000000-0000-0000-0000-000000000004',
+    '30000000-0000-0000-0000-000000000007'
+) AND NOT (reference_answers ? 'difficulty_level');
+
+UPDATE assignments
+SET reference_answers = reference_answers || '{"difficulty_level": "B2"}'::jsonb
+WHERE assignment_id = '30000000-0000-0000-0000-000000000008'
+  AND NOT (reference_answers ? 'difficulty_level');
+
+-- Add 4 Hard (C1-C2) assignments across all 4 skills
+INSERT INTO assignments (assignment_id, created_by, skill_type, title, content_prompt, media_url, reference_answers)
+VALUES
+    (
+        '30000000-0000-0000-0000-000000000009',
+        '10000000-0000-0000-0000-000000000002',
+        'SPEAKING',
+        'Speaking (Hard): Academic Phonology & Rhythm',
+        'Read the academic sentence aloud with clear stress and rhythm: "Comprehensive diagnostic feedback accelerates phonological acquisition."',
+        NULL,
+        '{"expected_text": "Comprehensive diagnostic feedback accelerates phonological acquisition.", "target_phonemes": ["k", "æ", "f", "θ", "ʃ"], "difficulty_level": "C1"}'::jsonb
+    ),
+    (
+        '30000000-0000-0000-0000-000000000010',
+        '10000000-0000-0000-0000-000000000002',
+        'LISTENING',
+        'Listening (Hard): Interdisciplinary Research',
+        'Listen carefully to the academic statement and transcribe the exact sentence you hear (7 words).',
+        NULL,
+        '{"accepted_answers": ["Sustainable technological innovation requires interdisciplinary collaboration", "Sustainable technological innovation requires interdisciplinary collaboration."], "difficulty_level": "C1"}'::jsonb
+    ),
+    (
+        '30000000-0000-0000-0000-000000000011',
+        '10000000-0000-0000-0000-000000000002',
+        'READING',
+        'Reading (Hard): Cognitive Neuroplasticity',
+        'Passage: Repeated active recall induces lasting synaptic remodeling across bilingual neural pathways, proving substantial cognitive ______. Fill in the exact scientific noun (1 word).',
+        NULL,
+        '{"accepted_answers": ["neuroplasticity"], "difficulty_level": "C1"}'::jsonb
+    ),
+    (
+        '30000000-0000-0000-0000-000000000012',
+        '10000000-0000-0000-0000-000000000002',
+        'WRITING',
+        'Essay (Hard): Empirical Evaluation in AI Education',
+        'Write 100-180 words critically evaluating how human-in-the-loop co-grading mitigates algorithmic bias and guarantees academic integrity in automated language assessment.',
+        NULL,
+        '{"topic": "Human-in-the-loop co-grading balances automated scalability with human pedagogical judgment to mitigate algorithmic bias and ensure fair language assessment.", "sample_essay": "While automated speech and essay scoring models deliver immediate feedback at scale, purely algorithmic assessment remains vulnerable to contextual blind spots and domain shifts. Integrating human-in-the-loop co-grading resolves this limitation by separating instant provisional AI scores from validated final grades approved by experienced lecturers. Furthermore, continuously monitoring inter-rater agreement metrics such as mean absolute error enables institutions to detect calibration drift early and preserve rigorous academic standards.", "min_words": 80, "max_words": 200, "difficulty_level": "C2"}'::jsonb
+    )
+ON CONFLICT (assignment_id) DO NOTHING;
