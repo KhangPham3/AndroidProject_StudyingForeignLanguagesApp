@@ -541,9 +541,10 @@ class RealSpeechAssessor(ISpeechAssessor):
                         pred_id = int(np.argmax(np.mean(seg_no_blank, axis=0)))
                         actual_ph = self._id_to_token.get(pred_id, expected_ph)
                         color, is_error = classify_gop_color(gop)
+                        clean_word = word.strip(".,!?;:\"'") or word
                         phonemes.append(
                             PhonemeResult(
-                                word=word,
+                                word=clean_word,
                                 expected=expected_ph,
                                 actual=actual_ph if is_error else expected_ph,
                                 gop=gop,
@@ -573,9 +574,10 @@ class RealSpeechAssessor(ISpeechAssessor):
                 gop = round(mean_max_logprob, 3)
                 color, is_error = classify_gop_color(gop)
                 expected_ph = ipa_words[idx] if idx < len(ipa_words) else word.lower()
+                clean_word = word.strip(".,!?;:\"'") or word
                 phonemes.append(
                     PhonemeResult(
-                        word=word,
+                        word=clean_word,
                         expected=expected_ph,
                         actual=expected_ph if not is_error else "?",
                         gop=gop,
@@ -669,13 +671,58 @@ class RealSpeechAssessor(ISpeechAssessor):
         std_gop = float(np.std(phoneme_gops)) if phoneme_gops else 0.0
         error_rate = float(sum(1 for p in phonemes if p.is_error) / max(1, len(phonemes)))
 
-        accuracy = round(float(max(0.0, min(100.0, 100.0 + mean_gop * 18.0 - error_rate * 20.0))), 1)
-        completeness = round(
-            min(100.0, (len(transcript.split()) / max(1, len(words))) * 100.0),
+        gop_sig = float(1.0 / (1.0 + np.exp(-0.45 * (gop_mean - 0.5))))
+        accuracy = round(
+            float(
+                max(
+                    0.0,
+                    min(100.0, 45.0 * (1.0 - min(1.0, per)) + 30.0 * (1.0 - err_rate_18) + 25.0 * gop_sig),
+                )
+            ),
             1,
         )
-        fluency = round(min(100.0, 0.7 * accuracy + 0.3 * completeness), 1)
-        prosody = round(min(100.0, max(0.0, 0.8 * accuracy + 18.0 - std_gop * 5.0)), 1)
+        completeness = (
+            0.0
+            if not hyp_words
+            else round(
+                float(
+                    max(
+                        0.0,
+                        min(
+                            100.0,
+                            (
+                                0.55 * (1.0 - min(1.0, whisper_wer))
+                                + 0.30 * whisper_char_sim
+                                + 0.15 * min(1.0, whisper_completeness)
+                            )
+                            * 100.0,
+                        ),
+                    )
+                ),
+                1,
+            )
+        )
+        rate_score = float(max(0.2, min(1.0, 1.0 - abs(phonemes_per_sec - 11.5) / 14.0)))
+        fluency = round(
+            float(
+                max(
+                    0.0,
+                    min(
+                        100.0,
+                        0.45 * accuracy
+                        + 0.25 * completeness
+                        + 30.0 * rate_score
+                        - pause_ratio * 25.0
+                        - long_pause_rate * 10.0,
+                    ),
+                )
+            ),
+            1,
+        )
+        prosody = round(
+            float(max(0.0, min(100.0, 0.55 * accuracy + 0.20 * fluency + 25.0 * min(1.0, rms_cv / 0.85)))),
+            1,
+        )
 
         if self._gop_regressor is not None:
             booster = getattr(self._gop_regressor, "booster_", self._gop_regressor)
