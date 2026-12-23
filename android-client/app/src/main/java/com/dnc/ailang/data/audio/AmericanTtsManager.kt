@@ -24,6 +24,13 @@ class AmericanTtsManager(context: Context) {
 
     private var tts: TextToSpeech? = null
 
+    @Volatile
+    private var baseSpeechRate: Float = 1.0f
+
+    fun setBaseSpeechRate(rate: Float) {
+        baseSpeechRate = rate.coerceIn(0.65f, 1.4f)
+    }
+
     init {
         runCatching {
             var engine: TextToSpeech? = null
@@ -70,7 +77,8 @@ class AmericanTtsManager(context: Context) {
             return
         }
         runCatching {
-            engine.setSpeechRate(if (slow) 0.75f else 1.0f)
+            val targetRate = if (slow) (baseSpeechRate * 0.75f).coerceIn(0.55f, 0.9f) else baseSpeechRate
+            engine.setSpeechRate(targetRate)
             val utteranceId = UUID.randomUUID().toString()
             _isSpeaking.value = true
             val res = engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)

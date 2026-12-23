@@ -3,8 +3,10 @@ package com.dnc.ailang
 import android.app.Application
 import com.dnc.ailang.data.audio.AmericanTtsManager
 import com.dnc.ailang.data.audio.PcmAudioPlayer
+import com.dnc.ailang.data.audio.UiSoundManager
 import com.dnc.ailang.data.local.AilangDatabase
 import com.dnc.ailang.data.local.TokenStore
+import com.dnc.ailang.data.local.UiPreferencesStore
 import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.AuthInterceptor
 import com.dnc.ailang.data.remote.DynamicBaseUrlInterceptor
@@ -13,10 +15,12 @@ import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.data.repository.AdminRepositoryImpl
 import com.dnc.ailang.data.repository.AssignmentRepositoryImpl
 import com.dnc.ailang.data.repository.AuthRepositoryImpl
+import com.dnc.ailang.data.repository.PlacementRepositoryImpl
 import com.dnc.ailang.data.repository.StudyRepositoryImpl
 import com.dnc.ailang.domain.repository.AdminRepository
 import com.dnc.ailang.domain.repository.AssignmentRepository
 import com.dnc.ailang.domain.repository.AuthRepository
+import com.dnc.ailang.domain.repository.PlacementRepository
 import com.dnc.ailang.domain.repository.StudyRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +49,10 @@ class AilangApplication : Application() {
         private set
     lateinit var pcmAudioPlayer: PcmAudioPlayer
         private set
+    lateinit var uiPreferencesStore: UiPreferencesStore
+        private set
+    lateinit var uiSoundManager: UiSoundManager
+        private set
 
     lateinit var authRepository: AuthRepository
         private set
@@ -54,21 +62,26 @@ class AilangApplication : Application() {
         private set
     lateinit var adminRepository: AdminRepository
         private set
+    lateinit var placementRepository: PlacementRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
         tokenStore = TokenStore(this)
         database = AilangDatabase.getInstance(this)
+        serverAutoDiscoverer = ServerAutoDiscoverer(tokenStore)
 
         val logging = HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BASIC
         }
         okHttpClient = OkHttpClient.Builder()
-            .addInterceptor(DynamicBaseUrlInterceptor(tokenStore))
+            .addInterceptor(DynamicBaseUrlInterceptor(tokenStore, serverAutoDiscoverer))
             .addInterceptor(AuthInterceptor(tokenStore))
             .addInterceptor(logging)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
 
         apiService = Retrofit.Builder()
@@ -78,15 +91,25 @@ class AilangApplication : Application() {
             .build()
             .create(ApiService::class.java)
 
-        speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore)
-        serverAutoDiscoverer = ServerAutoDiscoverer(tokenStore)
+        speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore, serverAutoDiscoverer)
+        uiPreferencesStore = UiPreferencesStore(this)
+        uiSoundManager = UiSoundManager(uiPreferencesStore)
         ttsManager = AmericanTtsManager(this)
+        ttsManager.setBaseSpeechRate(uiPreferencesStore.preferences.value.ttsSpeechRate)
         pcmAudioPlayer = PcmAudioPlayer()
+
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        appScope.launch {
+            uiPreferencesStore.preferences.collect { prefs ->
+                ttsManager.setBaseSpeechRate(prefs.ttsSpeechRate)
+            }
+        }
 
         authRepository = AuthRepositoryImpl(apiService, tokenStore, database, serverAutoDiscoverer)
         studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore, serverAutoDiscoverer)
         assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore, serverAutoDiscoverer)
         adminRepository = AdminRepositoryImpl(apiService, serverAutoDiscoverer)
+        placementRepository = PlacementRepositoryImpl(apiService, serverAutoDiscoverer)
 
         // Warm-discover reachable backend on emulator host or Wi-Fi LAN silently in background
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

@@ -4,12 +4,35 @@ import com.google.gson.JsonParser
 
 data class User(
     val userId: String,
+    val username: String = "",
     val email: String,
     val fullName: String,
+    val birthDate: String? = null,
+    val age: Int? = null,
+    val gender: String? = null,
+    val occupation: String? = null,
+    val targetLevel: String = "B2",
+    val targetLevels: List<String> = listOf("B2"),
+    val learningGoal: String? = null,
+    val learningGoals: List<String> = emptyList(),
     val role: UserRole,
     val currentLevel: String,
     val fcmToken: String? = null,
     val isActive: Boolean = true,
+)
+
+data class UserRecommendations(
+    val currentLevel: String,
+    val targetLevel: String,
+    val targetLevels: List<String> = listOf("B2"),
+    val occupation: String? = null,
+    val learningGoal: String? = null,
+    val learningGoals: List<String> = emptyList(),
+    val targetGapSteps: Int = 0,
+    val focusTopics: List<String> = emptyList(),
+    val aiRoadmapSummary: String = "",
+    val recommendedAssignmentIds: List<String> = emptyList(),
+    val recommendedAssignments: List<Assignment> = emptyList(),
 )
 
 data class LearningItem(
@@ -54,6 +77,26 @@ data class Assignment(
 
     val difficultyTier: DifficultyTier
         get() = DifficultyTier.fromCefr(difficultyLevel)
+
+    val exerciseType: String
+        get() = runCatching {
+            val obj = JsonParser.parseString(referenceAnswersJson).asJsonObject
+            obj.get("exercise_type")?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: when (skillType) {
+            SkillType.LISTENING -> "Nghe chép / Hiểu"
+            SkillType.READING -> "Đọc hiểu & Điền từ"
+            SkillType.WRITING -> "Viết luận / Đoạn văn"
+            SkillType.SPEAKING -> "Luyện nói & Phát âm"
+        }
+
+    val tags: List<String>
+        get() = runCatching {
+            val obj = JsonParser.parseString(referenceAnswersJson).asJsonObject
+            val arr = obj.getAsJsonArray("tags") ?: return@runCatching emptyList<String>()
+            arr.mapNotNull { el -> el.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() } }
+        }.getOrDefault(emptyList()).ifEmpty {
+            listOf(skillType.name.lowercase(), difficultyLevel, difficultyTier.label)
+        }
 }
 
 data class Submission(
@@ -99,6 +142,8 @@ data class SpeechAssessmentResult(
     val phonemes: List<PhonemeDiagnostic>,
     val nextDueDate: String? = null,
     val submissionId: String? = null,
+    val transcript: String = "",
+    val feedbackNote: String? = null,
 )
 
 data class AgreementAnalytics(
@@ -107,4 +152,75 @@ data class AgreementAnalytics(
     val meanSignedBias: Double,
     val agreementRatePercent: Double,
     val thresholdPoints: Double = 15.0,
+)
+
+data class PlacementQuestion(
+    val questionId: String,
+    val skillType: SkillType,
+    val cefrLevel: String,
+    val prompt: String,
+    val options: List<String>,
+)
+
+data class PlacementQuestionResult(
+    val questionId: String,
+    val skillType: SkillType,
+    val cefrLevel: String,
+    val prompt: String,
+    val options: List<String>,
+    val selectedIndex: Int?,
+    val correctIndex: Int,
+    val isCorrect: Boolean,
+    val explanation: String,
+)
+
+data class PlacementResult(
+    val submissionId: String,
+    val userId: String,
+    val scorePercent: Double,
+    val correctCount: Int,
+    val totalQuestions: Int,
+    val aiRecommendedLevel: String,
+    val effectiveLevel: String,
+    val effectiveTier: String,
+    val lecturerAdjustedLevel: String? = null,
+    val lecturerNote: String? = null,
+    val skillScores: Map<String, Double> = emptyMap(),
+    val questionResults: List<PlacementQuestionResult> = emptyList(),
+    val recommendedAssignments: List<Assignment> = emptyList(),
+    val submittedAt: String,
+    val approvedAt: String? = null,
+)
+
+data class PlacementAdminRecord(
+    val submissionId: String,
+    val userId: String,
+    val fullName: String,
+    val email: String,
+    val currentLevel: String,
+    val scorePercent: Double,
+    val correctCount: Int,
+    val totalQuestions: Int,
+    val aiRecommendedLevel: String,
+    val lecturerAdjustedLevel: String? = null,
+    val lecturerNote: String? = null,
+    val skillScores: Map<String, Double> = emptyMap(),
+    val recommendedAssignmentIds: List<String> = emptyList(),
+    val questionResults: List<PlacementQuestionResult> = emptyList(),
+    val submittedAt: String,
+    val approvedAt: String? = null,
+)
+
+enum class ReminderPreset(val label: String, val defaultHours: Int) {
+    EVERY_1H("Mỗi 1 giờ", 1),
+    EVERY_4H("Mỗi 4 giờ", 4),
+    EVERY_8H("Mỗi 8 giờ", 8),
+    CUSTOM("Tùy chỉnh", 2),
+}
+
+data class ReminderConfig(
+    val enabled: Boolean = false,
+    val preset: ReminderPreset = ReminderPreset.EVERY_4H,
+    val customHours: Int = 2,
+    val customStartTime: String = "",
 )

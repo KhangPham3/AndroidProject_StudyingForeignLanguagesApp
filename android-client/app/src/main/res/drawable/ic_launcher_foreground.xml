@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Main crisp white speech bubble inside adaptive safe-zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M39,30H69C75.627,30 81,35.373 81,42V57C81,63.627 75.627,69 69,69H45L34.5,76.8C33.2,77.77 31.35,76.68 31.68,75.08L33.25,68.2C29.48,66.38 27,62.08 27,57V42C27,35.373 32.373,30 39,30Z" />
+
+    <!-- 5 Balanced Soundwave Bars (Cobalt -> Sky -> Mint) -->
+    <path
+        android:fillColor="#FF1D4ED8"
+        android:pathData="M40,44.5A1.9,1.9 0,0 1,41.9 46.4V52.6A1.9,1.9 0,0 1,38.1 52.6V46.4A1.9,1.9 0,0 1,40 44.5Z" />
+    <path
+        android:fillColor="#FF2563EB"
+        android:pathData="M47,40.5A1.9,1.9 0,0 1,48.9 42.4V56.6A1.9,1.9 0,0 1,45.1 56.6V42.4A1.9,1.9 0,0 1,47 40.5Z" />
+    <path
+        android:fillColor="#FF0EA5E9"
+        android:pathData="M54,37.5A1.9,1.9 0,0 1,55.9 39.4V59.6A1.9,1.9 0,0 1,52.1 59.6V39.4A1.9,1.9 0,0 1,54 37.5Z" />
+    <path
+        android:fillColor="#FF0EA5E9"
+        android:pathData="M61,41.0A1.9,1.9 0,0 1,62.9 42.9V56.1A1.9,1.9 0,0 1,59.1 56.1V42.9A1.9,1.9 0,0 1,61 41.0Z" />
+    <path
+        android:fillColor="#FF10B981"
+        android:pathData="M68,44.0A1.9,1.9 0,0 1,69.9 45.9V53.1A1.9,1.9 0,0 1,66.1 53.1V45.9A1.9,1.9 0,0 1,68 44.0Z" />
+
+    <!-- Warm Amber 4-point AI sparkle & Mint accent dot -->
+    <path
+        android:fillColor="#FFF59E0B"
+        android:pathData="M73,24Q73.6,29.4 79,30Q73.6,30.6 73,36Q72.4,30.6 67,30Q72.4,29.4 73,24Z" />
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M79.5,36.5m-1.7,0a1.7,1.7 0,1 1,3.4 0a1.7,1.7 0,1 1,-3.4 0" />
+</vector>

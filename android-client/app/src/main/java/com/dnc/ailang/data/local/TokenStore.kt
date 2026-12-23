@@ -3,26 +3,86 @@ package com.dnc.ailang.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.util.Base64
 import com.dnc.ailang.BuildConfig
+import com.google.gson.JsonParser
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.nio.charset.StandardCharsets
 
 class TokenStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("ailang_auth_prefs", Context.MODE_PRIVATE)
+    private val credentialVault = CredentialVault(context)
 
-    fun saveAuth(token: String, userId: String, fullName: String, role: String) {
+    private val _sessionExpired = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val sessionExpiredEvents: SharedFlow<String> = _sessionExpired.asSharedFlow()
+
+    fun notifySessionExpired(reason: String = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.") {
+        clear()
+        _sessionExpired.tryEmit(reason)
+    }
+
+    fun isTokenValid(leewaySeconds: Long = 30L): Boolean {
+        val token = getToken()
+        if (token.isNullOrBlank()) return false
+        val parts = token.split('.')
+        if (parts.size < 2) return false
+        return runCatching {
+            val decoded = Base64.decode(
+                parts[1],
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+            )
+            val json = JsonParser.parseString(String(decoded, StandardCharsets.UTF_8)).asJsonObject
+            val expSec = json.get("exp")?.asLong ?: return@runCatching false
+            expSec * 1000L > System.currentTimeMillis() + leewaySeconds * 1000L
+        }.getOrDefault(false)
+    }
+
+    fun saveAuth(
+        token: String,
+        userId: String,
+        fullName: String,
+        role: String,
+        username: String = "",
+        currentLevel: String = "A1",
+        targetLevel: String = "B2",
+    ) {
         prefs.edit()
             .putString(KEY_TOKEN, token)
             .putString(KEY_USER_ID, userId)
+            .putString(KEY_USERNAME, username)
             .putString(KEY_FULL_NAME, fullName)
             .putString(KEY_ROLE, role)
+            .putString(KEY_CURRENT_LEVEL, currentLevel)
+            .putString(KEY_TARGET_LEVEL, targetLevel)
+            .apply()
+    }
+
+    fun updateCachedProfile(fullName: String, currentLevel: String, targetLevel: String) {
+        prefs.edit()
+            .putString(KEY_FULL_NAME, fullName)
+            .putString(KEY_CURRENT_LEVEL, currentLevel)
+            .putString(KEY_TARGET_LEVEL, targetLevel)
             .apply()
     }
 
     fun getToken(): String? = prefs.getString(KEY_TOKEN, null)
     fun getUserId(): String? = prefs.getUserIdOrNull()
+    fun getUsername(): String? = prefs.getString(KEY_USERNAME, null)
     fun getFullName(): String? = prefs.getString(KEY_FULL_NAME, null)
     fun getRole(): String? = prefs.getString(KEY_ROLE, null)
+    fun getCurrentLevel(): String? = prefs.getString(KEY_CURRENT_LEVEL, null)
+    fun getTargetLevel(): String? = prefs.getString(KEY_TARGET_LEVEL, null)
+
+    fun saveRememberedCredentials(username: String, password: String) =
+        credentialVault.saveCredentials(username, password)
+
+    fun clearRememberedCredentials() = credentialVault.clearCredentials()
+
+    fun loadRememberedCredentials(): SavedCredentials = credentialVault.loadCredentials()
 
     fun isEmulator(): Boolean {
         val fingerprint = Build.FINGERPRINT.lowercase()
@@ -47,8 +107,13 @@ class TokenStore(context: Context) {
             hardware.contains("ranchu")
     }
 
+    fun publicBaseUrl(): String = BuildConfig.PUBLIC_API_BASE_URL.trim()
+
+    fun lanBaseUrl(): String = BuildConfig.LAN_API_BASE_URL.trim()
+
     fun defaultBaseUrl(): String {
-        return if (isEmulator()) BuildConfig.API_BASE_URL else BuildConfig.LAN_API_BASE_URL
+        if (isEmulator()) return BuildConfig.API_BASE_URL
+        return publicBaseUrl().ifBlank { lanBaseUrl() }
     }
 
     fun saveServerBaseUrl(rawInput: String): Result<String> {
@@ -57,10 +122,14 @@ class TokenStore(context: Context) {
             prefs.edit().remove(KEY_SERVER_BASE_URL).apply()
             return Result.success(defaultBaseUrl())
         }
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            trimmed
-        } else {
-            "http://$trimmed"
+        val hasScheme = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        val rawHostPart = trimmed.substringBefore("/").substringBefore(":")
+        val isLocalOrIpv4 = rawHostPart.equals("localhost", ignoreCase = true) ||
+            IPV4_REGEX.matches(rawHostPart)
+        val withScheme = when {
+            hasScheme -> trimmed
+            isLocalOrIpv4 -> "http://$trimmed"
+            else -> "https://$trimmed"
         }
         val parsed = withScheme.toHttpUrlOrNull()
             ?: return Result.failure(IllegalArgumentException("Địa chỉ Server không hợp lệ"))
@@ -77,10 +146,22 @@ class TokenStore(context: Context) {
 
     fun getServerBaseUrl(): String {
         val saved = prefs.getString(KEY_SERVER_BASE_URL, null)?.takeIf { it.isNotBlank() }
-        if (saved == null) return defaultBaseUrl()
+            ?: return defaultBaseUrl()
         val host = saved.toHttpUrlOrNull()?.host
         if (!isEmulator() && (host == "10.0.2.2" || host == "localhost")) {
             return defaultBaseUrl()
+        }
+        val compiledPublic = publicBaseUrl()
+        val isEphemeralTunnel = host != null && (
+            host.endsWith(".loca.lt") ||
+                host.endsWith(".serveousercontent.com") ||
+                host.endsWith(".serveo.net") ||
+                host.endsWith(".trycloudflare.com") ||
+                host.endsWith(".lhr.life")
+            )
+        if (!isEmulator() && compiledPublic.isNotBlank() && isEphemeralTunnel && saved != compiledPublic) {
+            prefs.edit().putString(KEY_SERVER_BASE_URL, compiledPublic).apply()
+            return compiledPublic
         }
         return saved
     }
@@ -95,22 +176,29 @@ class TokenStore(context: Context) {
     }
 
     fun clear() {
-        // Preserve user-configured server URL across logout
+        // Preserve user-configured server URL & Keystore-remembered credentials across logout
         prefs.edit()
             .remove(KEY_TOKEN)
             .remove(KEY_USER_ID)
+            .remove(KEY_USERNAME)
             .remove(KEY_FULL_NAME)
             .remove(KEY_ROLE)
+            .remove(KEY_CURRENT_LEVEL)
+            .remove(KEY_TARGET_LEVEL)
             .apply()
     }
 
     private fun SharedPreferences.getUserIdOrNull(): String? = getString(KEY_USER_ID, null)
 
     companion object {
+        private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         private const val KEY_TOKEN = "jwt_token"
         private const val KEY_USER_ID = "user_id"
+        private const val KEY_USERNAME = "username"
         private const val KEY_FULL_NAME = "full_name"
         private const val KEY_ROLE = "user_role"
+        private const val KEY_CURRENT_LEVEL = "current_level"
+        private const val KEY_TARGET_LEVEL = "target_level"
         private const val KEY_SERVER_BASE_URL = "server_base_url"
     }
 }

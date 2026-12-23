@@ -1,24 +1,55 @@
 package com.dnc.ailang.domain.repository
 
+import com.dnc.ailang.data.local.SavedCredentials
 import com.dnc.ailang.domain.model.AgreementAnalytics
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.DailyPlanItem
 import com.dnc.ailang.domain.model.LearningItem
+import com.dnc.ailang.domain.model.PlacementAdminRecord
+import com.dnc.ailang.domain.model.PlacementQuestion
+import com.dnc.ailang.domain.model.PlacementResult
 import com.dnc.ailang.domain.model.ReviewRating
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.domain.model.Submission
 import com.dnc.ailang.domain.model.User
+import com.dnc.ailang.domain.model.UserRecommendations
 import com.dnc.ailang.domain.model.UserRole
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 
 interface AuthRepository {
-    suspend fun login(email: String, password: String): Result<User>
-    suspend fun register(email: String, password: String, fullName: String, level: String): Result<User>
+    val sessionExpiredEvents: SharedFlow<String>
+    fun hasValidSession(): Boolean
+    suspend fun login(username: String, password: String): Result<User>
+    suspend fun register(
+        username: String,
+        email: String,
+        password: String,
+        fullName: String,
+        level: String,
+    ): Result<User>
+    suspend fun fetchProfile(): Result<User>
+    suspend fun updateProfile(
+        fullName: String,
+        birthDate: String?,
+        gender: String?,
+        occupation: String?,
+        targetLevels: List<String>,
+        learningGoals: List<String>,
+    ): Result<User>
+    suspend fun fetchRecommendations(): Result<UserRecommendations>
+    suspend fun testAndDiscoverServer(): Result<String>
     suspend fun updateFcmToken(fcmToken: String): Result<Unit>
     fun getCachedToken(): String?
     fun getCachedUserId(): String?
+    fun getCachedUsername(): String?
     fun getCachedRole(): String?
     fun getCachedFullName(): String?
+    fun getCachedCurrentLevel(): String?
+    fun getCachedTargetLevel(): String?
+    fun loadRememberedCredentials(): SavedCredentials
+    fun saveRememberedCredentials(username: String, password: String)
+    fun clearRememberedCredentials()
     fun getServerUrl(): String
     fun updateServerUrl(rawInput: String): Result<String>
     suspend fun logout()
@@ -55,6 +86,18 @@ interface AdminRepository {
         contentPrompt: String,
         difficultyLevel: String,
         referenceText: String,
+        exerciseType: String = "",
+        tags: List<String> = emptyList(),
+    ): Result<Assignment>
+    suspend fun updateAssignment(
+        assignmentId: String,
+        skillType: SkillType,
+        title: String,
+        contentPrompt: String,
+        difficultyLevel: String,
+        referenceText: String,
+        exerciseType: String = "",
+        tags: List<String> = emptyList(),
     ): Result<Assignment>
     suspend fun deleteAssignment(assignmentId: String): Result<Unit>
     suspend fun getLearningItems(): Result<List<LearningItem>>
@@ -72,4 +115,17 @@ interface AdminRepository {
         isActive: Boolean? = null,
         currentLevel: String? = null,
     ): Result<User>
+    suspend fun getPlacementResults(): Result<List<PlacementAdminRecord>>
+    suspend fun adjustPlacementResult(
+        submissionId: String,
+        adjustedLevel: String,
+        lecturerNote: String,
+        recommendedAssignmentIds: List<String>? = null,
+    ): Result<PlacementAdminRecord>
+}
+
+interface PlacementRepository {
+    suspend fun getPlacementTest(): Result<List<PlacementQuestion>>
+    suspend fun submitPlacementTest(answers: Map<String, Int>): Result<PlacementResult>
+    suspend fun getMyLatestPlacement(): Result<PlacementResult?>
 }

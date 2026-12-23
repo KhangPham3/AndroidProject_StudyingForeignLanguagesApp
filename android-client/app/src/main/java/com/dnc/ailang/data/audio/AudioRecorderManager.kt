@@ -27,7 +27,7 @@ class AudioRecorderManager {
         private const val SILENCE_THRESHOLD_AMPLITUDE = 0.045f
         private const val REQUIRED_SPEECH_CHUNKS = 4 // ~120ms speech onset
         private const val AUTO_STOP_SILENCE_CHUNKS = 50 // ~1.5s silence after speaking
-        private const val MAX_INITIAL_SILENCE_CHUNKS = 200 // 6s if user never speaks
+        private const val MAX_INITIAL_SILENCE_CHUNKS = 100 // ~3.0s if user never speaks
         private const val MAX_TOTAL_CHUNKS = 833 // 25s max utterance
     }
 

@@ -2,6 +2,44 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Properties
 
+fun normalizeBaseUrl(raw: String, defaultPort: Int? = null): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val hasScheme = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+    val withScheme = when {
+        hasScheme -> trimmed
+        defaultPort != null -> "http://$trimmed"
+        else -> "https://$trimmed"
+    }
+    val withoutTrail = withScheme.trimEnd('/')
+    val afterScheme = withoutTrail.substringAfter("://")
+    val hostPort = afterScheme.substringBefore("/")
+    val finalHostPort = if (defaultPort != null && !hostPort.contains(":")) {
+        "$hostPort:$defaultPort"
+    } else {
+        hostPort
+    }
+    val prefix = withoutTrail.substringBefore("://") + "://"
+    return "$prefix$finalHostPort/"
+}
+
+fun detectPublicApiUrl(rootDir: File, propertyOverride: String?): String {
+    val override = propertyOverride?.trim()
+    if (!override.isNullOrEmpty()) {
+        return normalizeBaseUrl(override, defaultPort = null)
+    }
+    val localPropsFile = File(rootDir, "local.properties")
+    if (localPropsFile.exists()) {
+        val props = Properties()
+        localPropsFile.inputStream().use { props.load(it) }
+        val configured = props.getProperty("public.api.url")?.trim()
+        if (!configured.isNullOrEmpty()) {
+            return normalizeBaseUrl(configured, defaultPort = null)
+        }
+    }
+    return ""
+}
+
 fun detectHostLanIp(rootDir: File): String {
     val localPropsFile = File(rootDir, "local.properties")
     if (localPropsFile.exists()) {
@@ -73,9 +111,15 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val detectedLanIp = detectHostLanIp(rootProject.projectDir)
+        val lanApiUrl = normalizeBaseUrl(detectedLanIp, defaultPort = 8000)
+        val publicApiUrl = detectPublicApiUrl(
+            rootProject.projectDir,
+            project.findProperty("publicApiUrl")?.toString(),
+        )
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/\"")
         buildConfigField("String", "WS_BASE_URL", "\"ws://10.0.2.2:8000/\"")
-        buildConfigField("String", "LAN_API_BASE_URL", "\"http://$detectedLanIp:8000/\"")
+        buildConfigField("String", "LAN_API_BASE_URL", "\"$lanApiUrl\"")
+        buildConfigField("String", "PUBLIC_API_BASE_URL", "\"$publicApiUrl\"")
     }
 
     buildTypes {

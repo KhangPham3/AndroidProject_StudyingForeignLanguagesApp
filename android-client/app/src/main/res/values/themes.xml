@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.AilangClient" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.AilangClient" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F4EE</item>
+    </style>
 </resources>

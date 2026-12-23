@@ -16,6 +16,15 @@ interface ApiService {
     @POST("api/v1/auth/login")
     suspend fun login(@Body body: LoginRequestDto): Response<TokenResponseDto>
 
+    @GET("api/v1/auth/me")
+    suspend fun getMe(): Response<UserDto>
+
+    @PUT("api/v1/users/profile")
+    suspend fun updateProfile(@Body body: UserProfileUpdateDto): Response<UserDto>
+
+    @GET("api/v1/users/recommendations")
+    suspend fun getUserRecommendations(): Response<UserRecommendationsDto>
+
     @PUT("api/v1/users/fcm-token")
     suspend fun updateFcmToken(@Body body: FcmTokenRequestDto): Response<UserDto>
 
@@ -55,8 +64,32 @@ interface ApiService {
     @POST("api/v1/admin/assignments")
     suspend fun createAdminAssignment(@Body body: AssignmentCreateDto): Response<AssignmentDto>
 
+    @PUT("api/v1/admin/assignments/{assignment_id}")
+    suspend fun updateAdminAssignment(
+        @Path("assignment_id") assignmentId: String,
+        @Body body: AssignmentUpdateDto,
+    ): Response<AssignmentDto>
+
     @DELETE("api/v1/admin/assignments/{assignment_id}")
     suspend fun deleteAdminAssignment(@Path("assignment_id") assignmentId: String): Response<Unit>
+
+    @GET("api/v1/placement/test")
+    suspend fun getPlacementTest(): Response<List<PlacementQuestionDto>>
+
+    @POST("api/v1/placement/submit")
+    suspend fun submitPlacementTest(@Body body: PlacementSubmitRequestDto): Response<PlacementResultDto>
+
+    @GET("api/v1/placement/me")
+    suspend fun getMyPlacementResult(): Response<PlacementResultDto>
+
+    @GET("api/v1/admin/placement-results")
+    suspend fun getAdminPlacementResults(): Response<List<PlacementAdminRecordDto>>
+
+    @PUT("api/v1/admin/placement-results/{submission_id}/adjust")
+    suspend fun adjustPlacementResult(
+        @Path("submission_id") submissionId: String,
+        @Body body: PlacementAdjustRequestDto,
+    ): Response<PlacementAdminRecordDto>
 
     @POST("api/v1/admin/learning-items")
     suspend fun createAdminLearningItem(@Body body: LearningItemCreateDto): Response<LearningItemDto>

@@ -2,16 +2,29 @@ package com.dnc.ailang.presentation.assignments
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +45,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
@@ -39,10 +55,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -54,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,30 +79,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.DifficultyTier
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.presentation.components.AnimatedScoreRing
+import com.dnc.ailang.presentation.components.BouncyPrimaryButton
 import com.dnc.ailang.presentation.components.FluidWaveform
 import com.dnc.ailang.presentation.components.InteractivePhonemeRow
 import com.dnc.ailang.presentation.components.PulsingMicButton
+import com.dnc.ailang.presentation.components.SectionHeader
 import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
 import com.dnc.ailang.presentation.theme.AilangPalette
+import com.dnc.ailang.presentation.theme.LocalUiSoundManager
 
 @Composable
 fun AssignmentsScreen(
     viewModel: AssignmentsViewModel,
     onRequestAudioPermission: () -> Unit,
     hasAudioPermission: () -> Boolean,
+    recommendedAssignmentIds: Set<String> = emptySet(),
+    learnerLevel: String? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val soundManager = LocalUiSoundManager.current
+    LaunchedEffect(uiState.speakingResult) {
+        val result = uiState.speakingResult ?: return@LaunchedEffect
+        when {
+            result.scores.overall >= 70.0 -> soundManager?.play(UiSoundCue.SUCCESS)
+            result.scores.overall <= 20.0 -> soundManager?.play(UiSoundCue.ERROR)
+        }
+    }
     AssignmentsContent(
         uiState = uiState,
         onRefreshAll = viewModel::refreshAll,
@@ -107,9 +138,12 @@ fun AssignmentsScreen(
             }
         },
         onSubmitAnswer = viewModel::submitAnswer,
+        recommendedAssignmentIds = recommendedAssignmentIds,
+        learnerLevel = learnerLevel,
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AssignmentsContent(
     uiState: AssignmentsUiState,
@@ -121,15 +155,39 @@ fun AssignmentsContent(
     onTogglePlayRecording: () -> Unit,
     onStartOrStopSpeaking: () -> Unit,
     onSubmitAnswer: (assignmentId: String, answer: String) -> Unit,
+    recommendedAssignmentIds: Set<String> = emptySet(),
+    learnerLevel: String? = null,
 ) {
     var modeTab by remember { mutableIntStateOf(0) } // 0 = Bài tập, 1 = Đã nộp
+    var onlyRecommended by remember { mutableStateOf(false) }
+    val assignmentsListState = rememberLazyListState()
+    val submissionsListState = rememberLazyListState()
     val assignmentTitles = remember(uiState.assignments) {
         uiState.assignments.associate { it.assignmentId to it.title }
+    }
+    val orderedSkills = remember {
+        listOf(SkillType.LISTENING, SkillType.READING, SkillType.WRITING, SkillType.SPEAKING)
+    }
+    val visibleAssignments = remember(uiState.assignments, onlyRecommended, recommendedAssignmentIds) {
+        if (onlyRecommended && recommendedAssignmentIds.isNotEmpty()) {
+            uiState.assignments.filter { it.assignmentId in recommendedAssignmentIds }
+        } else {
+            uiState.assignments
+        }
     }
 
     AnimatedContent(
         targetState = uiState.selectedAssignment,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        transitionSpec = {
+            val enteringDetail = targetState != null
+            ((fadeIn(tween(170, delayMillis = 70)) +
+                slideInHorizontally(tween(200, delayMillis = 60, easing = FastOutSlowInEasing)) { w ->
+                    if (enteringDetail) w / 10 else -w / 10
+                }) togetherWith fadeOut(tween(70))) using SizeTransform(clip = true)
+        },
         label = "assignment_workspace_transition",
     ) { selected ->
         if (selected != null) {
@@ -156,7 +214,6 @@ fun AssignmentsContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Clean 2-tab pill switcher
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -221,174 +278,214 @@ fun AssignmentsContent(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (modeTab == 0) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = uiState.selectedSkill == null,
-                            onClick = { onSelectSkill(null) },
-                            label = { Text("Tất cả") },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AilangPalette.Cobalt,
-                                selectedLabelColor = Color.White,
-                                containerColor = AilangPalette.PureWhite,
-                            ),
-                            border = null,
-                        )
-                    }
-                    items(SkillType.entries) { skill ->
-                        FilterChip(
-                            selected = uiState.selectedSkill == skill,
-                            onClick = { onSelectSkill(skill) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = skillIcon(skill),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
+            AnimatedContent(
+                targetState = modeTab,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds(),
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    ((fadeIn(tween(160, delayMillis = 80)) +
+                        slideInHorizontally(tween(180, delayMillis = 60, easing = FastOutSlowInEasing)) { w ->
+                            if (forward) w / 12 else -w / 12
+                        }) togetherWith fadeOut(tween(80))) using SizeTransform(clip = true)
+                },
+                label = "assignments_mode_slide",
+            ) { currentTab ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AilangPalette.PearlCanvas),
+                ) {
+                    if (currentTab == 0) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = uiState.selectedSkill == null && !onlyRecommended,
+                                    onClick = {
+                                        onlyRecommended = false
+                                        onSelectSkill(null)
+                                    },
+                                    label = { Text("Tất cả") },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AilangPalette.Cobalt,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = AilangPalette.PureWhite,
+                                    ),
+                                    border = null,
                                 )
-                            },
-                            label = { Text(skillLabel(skill)) },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AilangPalette.Cobalt,
-                                selectedLabelColor = Color.White,
-                                selectedLeadingIconColor = Color.White,
-                                containerColor = AilangPalette.PureWhite,
-                            ),
-                            border = null,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = uiState.selectedTier == null,
-                            onClick = { onSelectTier(null) },
-                            label = { Text("Tất cả độ khó") },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AilangPalette.SkyBlue,
-                                selectedLabelColor = Color.White,
-                                containerColor = AilangPalette.PureWhite,
-                            ),
-                            border = null,
-                        )
-                    }
-                    items(DifficultyTier.entries) { tier ->
-                        FilterChip(
-                            selected = uiState.selectedTier == tier,
-                            onClick = { onSelectTier(tier) },
-                            label = { Text("${tier.label} (${tier.rangeLabel})") },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AilangPalette.SkyBlue,
-                                selectedLabelColor = Color.White,
-                                containerColor = AilangPalette.PureWhite,
-                            ),
-                            border = null,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(uiState.assignments, key = { it.assignmentId }) { assignment ->
-                        val (bg, fg) = skillColors(assignment.skillType)
-                        val (tierBg, tierFg) = tierColors(assignment.difficultyTier)
-                        SoftCard(
-                            padding = 14.dp,
-                            onClick = { onSelectAssignment(assignment) },
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(bg),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = skillIcon(assignment.skillType),
-                                        contentDescription = null,
-                                        tint = fg,
-                                        modifier = Modifier.size(21.dp),
+                            }
+                            if (recommendedAssignmentIds.isNotEmpty()) {
+                                item {
+                                    FilterChip(
+                                        selected = onlyRecommended,
+                                        onClick = { onlyRecommended = !onlyRecommended },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Bookmark,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                if (!learnerLevel.isNullOrBlank()) "Gợi ý ($learnerLevel)" else "Gợi ý"
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = AilangPalette.Mint,
+                                            selectedLabelColor = Color.White,
+                                            selectedLeadingIconColor = Color.White,
+                                            containerColor = AilangPalette.MintBg,
+                                            labelColor = AilangPalette.MintInk,
+                                        ),
+                                        border = null,
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        SoftPill(
-                                            text = "${assignment.difficultyTier.label} • ${assignment.difficultyLevel}",
-                                            backgroundColor = tierBg,
-                                            textColor = tierFg,
+                            }
+                            items(orderedSkills) { skill ->
+                                FilterChip(
+                                    selected = uiState.selectedSkill == skill,
+                                    onClick = {
+                                        onlyRecommended = false
+                                        onSelectSkill(skill)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = skillIcon(skill),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
                                         )
+                                    },
+                                    label = { Text(skillLabel(skill)) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AilangPalette.Cobalt,
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = Color.White,
+                                        containerColor = AilangPalette.PureWhite,
+                                    ),
+                                    border = null,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = uiState.selectedTier == null,
+                                    onClick = { onSelectTier(null) },
+                                    label = { Text("Tất cả độ khó") },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AilangPalette.SkyBlue,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = AilangPalette.PureWhite,
+                                    ),
+                                    border = null,
+                                )
+                            }
+                            items(DifficultyTier.entries) { tier ->
+                                FilterChip(
+                                    selected = uiState.selectedTier == tier,
+                                    onClick = { onSelectTier(tier) },
+                                    label = { Text("${tier.label} (${tier.rangeLabel})") },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AilangPalette.SkyBlue,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = AilangPalette.PureWhite,
+                                    ),
+                                    border = null,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (visibleAssignments.isEmpty() && !uiState.isRefreshing) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Không có bài tập nào phù hợp", color = AilangPalette.MutedSlate)
+                            }
+                        } else {
+                            LazyColumn(
+                                state = assignmentsListState,
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (uiState.selectedSkill == null && !onlyRecommended) {
+                                    orderedSkills.forEach { skillSection ->
+                                        val groupItems = visibleAssignments.filter { it.skillType == skillSection }
+                                        if (groupItems.isNotEmpty()) {
+                                            item(key = "header_${skillSection.name}") {
+                                                val (secBg, secFg) = skillColors(skillSection)
+                                                SectionHeader(
+                                                    title = skillLabel(skillSection),
+                                                    subtitle = "${groupItems.size} bài tập",
+                                                    icon = skillIcon(skillSection),
+                                                    accentColor = secFg,
+                                                    accentBg = secBg,
+                                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                                                )
+                                            }
+                                            items(groupItems, key = { it.assignmentId }) { assignment ->
+                                                AssignmentItemCard(
+                                                    assignment = assignment,
+                                                    isRecommended = assignment.assignmentId in recommendedAssignmentIds,
+                                                    onClick = { onSelectAssignment(assignment) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    items(visibleAssignments, key = { it.assignmentId }) { assignment ->
+                                        AssignmentItemCard(
+                                            assignment = assignment,
+                                            isRecommended = assignment.assignmentId in recommendedAssignmentIds,
+                                            onClick = { onSelectAssignment(assignment) },
+                                        )
+                                    }
+                                }
+                                item { Spacer(modifier = Modifier.height(12.dp)) }
+                            }
+                        }
+                    }
+                    } else {
+                        LazyColumn(
+                            state = submissionsListState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (uiState.submissions.isEmpty()) {
+                                item {
+                                    SoftCard {
                                         Text(
-                                            text = skillLabel(assignment.skillType),
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "Chưa có bài nộp nào",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = AilangPalette.SlateInk,
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Hãy chọn một bài tập để AI chấm tự động.",
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = AilangPalette.MutedSlate,
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = assignment.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = AilangPalette.SlateInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = assignment.contentPrompt,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AilangPalette.MutedSlate,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                }
+                            } else {
+                                items(uiState.submissions, key = { it.submissionId }) { sub ->
+                                    SubmissionResultCard(
+                                        submission = sub,
+                                        assignmentTitle = assignmentTitles[sub.assignmentId],
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = "Mở bài tập",
-                                    tint = AilangPalette.MutedSlate,
-                                )
                             }
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (uiState.submissions.isEmpty()) {
-                        item {
-                            SoftCard {
-                                Text(
-                                    text = "Chưa có bài nộp nào",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = AilangPalette.SlateInk,
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Hãy chọn một bài tập để AI chấm tự động.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AilangPalette.MutedSlate,
-                                )
-                            }
-                        }
-                    } else {
-                        items(uiState.submissions, key = { it.submissionId }) { sub ->
-                            SubmissionResultCard(
-                                submission = sub,
-                                assignmentTitle = assignmentTitles[sub.assignmentId],
-                            )
                         }
                     }
                 }
@@ -480,6 +577,15 @@ private fun AssignmentWorkspace(
         Spacer(modifier = Modifier.height(12.dp))
 
         SoftCard {
+            SectionHeader(
+                title = "Đề bài",
+                icon = Icons.Rounded.Description,
+                accentColor = skillFg,
+                accentBg = skillBg,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = AilangPalette.DividerLine)
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = assignment.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -496,6 +602,13 @@ private fun AssignmentWorkspace(
         if (assignment.skillType == SkillType.LISTENING) {
             Spacer(modifier = Modifier.height(14.dp))
             SoftCard {
+                SectionHeader(
+                    title = "Khu vực luyện nghe",
+                    icon = Icons.Rounded.Headphones,
+                    accentColor = AilangPalette.TealInk,
+                    accentBg = AilangPalette.TealBg,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -559,13 +672,13 @@ private fun AssignmentWorkspace(
                     FluidWaveform(
                         amplitude = if (uiState.isPlayingAudio) 0.72f else 0f,
                         isActive = uiState.isPlayingAudio,
-                        barColor = AilangPalette.Cobalt,
+                        barColor = AilangPalette.Teal,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (uiState.isPlayingAudio) "Đang phát giọng Mỹ..." else "Chạm để nghe câu mẫu",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (uiState.isPlayingAudio) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+                        color = if (uiState.isPlayingAudio) AilangPalette.TealInk else AilangPalette.MutedSlate,
                     )
                 }
             }
@@ -575,6 +688,13 @@ private fun AssignmentWorkspace(
 
         if (assignment.skillType == SkillType.SPEAKING && !useTextFallbackForSpeaking) {
             SoftCard {
+                SectionHeader(
+                    title = "Khu vực ghi âm & chấm phát âm",
+                    icon = Icons.Rounded.Mic,
+                    accentColor = AilangPalette.Cobalt,
+                    accentBg = AilangPalette.SoftCobaltBg,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -594,7 +714,7 @@ private fun AssignmentWorkspace(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = when {
-                            uiState.isRecordingSpeaking -> "Đang ghi âm (tự dừng sau 1.5s im lặng)..."
+                            uiState.isRecordingSpeaking -> "Đang ghi âm (tự dừng sau 1.5s im lặng / 3s nếu không nói)..."
                             uiState.isWaitingSpeakingResult -> "Đang chấm phát âm..."
                             else -> "Chạm để ghi âm & nộp bài"
                         },
@@ -641,6 +761,8 @@ private fun AssignmentWorkspace(
                     uiState.speakingResult?.let { res ->
                         Column {
                             Spacer(modifier = Modifier.height(14.dp))
+                            HorizontalDivider(color = AilangPalette.DividerLine)
+                            Spacer(modifier = Modifier.height(14.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -662,11 +784,27 @@ private fun AssignmentWorkspace(
                                         color = AilangPalette.MutedSlate,
                                     )
                                     SoftPill(
-                                        text = "Đã gửi Giảng viên duyệt",
-                                        backgroundColor = AilangPalette.SoftSkyBg,
-                                        textColor = AilangPalette.SkyInk,
+                                        text = if (res.scores.overall <= 15.0) "Cần thử lại" else "Đã gửi Giảng viên duyệt",
+                                        backgroundColor = if (res.scores.overall <= 15.0) AilangPalette.CoralBg else AilangPalette.SoftSkyBg,
+                                        textColor = if (res.scores.overall <= 15.0) AilangPalette.CoralInk else AilangPalette.SkyInk,
                                     )
                                 }
+                            }
+                            if (res.transcript.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "AI nghe được: \"${res.transcript}\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AilangPalette.SkyInk,
+                                )
+                            }
+                            res.feedbackNote?.takeIf { it.isNotBlank() }?.let { note ->
+                                Spacer(modifier = Modifier.height(6.dp))
+                                SoftPill(
+                                    text = note,
+                                    backgroundColor = if (res.scores.overall <= 15.0) AilangPalette.AmberBg else AilangPalette.SoftMist,
+                                    textColor = if (res.scores.overall <= 15.0) AilangPalette.AmberInk else AilangPalette.SlateInk,
+                                )
                             }
                             if (res.phonemes.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(12.dp))
@@ -686,22 +824,34 @@ private fun AssignmentWorkspace(
             }
         } else {
             SoftCard {
-                if (assignment.skillType == SkillType.WRITING) {
-                    val wordCount = remember(answerText) {
+                val writingWordCount = remember(answerText, assignment.skillType) {
+                    if (assignment.skillType == SkillType.WRITING) {
                         Regex("[A-Za-z']+").findAll(answerText).count()
+                    } else {
+                        0
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        SoftPill(
-                            text = "$wordCount từ",
-                            backgroundColor = AilangPalette.SoftMist,
-                            textColor = AilangPalette.MutedSlate,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
                 }
+                val wordCountPill: (@Composable () -> Unit)? =
+                    if (assignment.skillType == SkillType.WRITING) {
+                        {
+                            SoftPill(
+                                text = "$writingWordCount từ",
+                                backgroundColor = AilangPalette.SoftMist,
+                                textColor = AilangPalette.MutedSlate,
+                            )
+                        }
+                    } else {
+                        null
+                    }
+
+                SectionHeader(
+                    title = "Bài làm của bạn",
+                    icon = Icons.Rounded.EditNote,
+                    accentColor = skillFg,
+                    accentBg = skillBg,
+                    trailing = wordCountPill,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = answerText,
                     onValueChange = { answerText = it },
@@ -715,19 +865,13 @@ private fun AssignmentWorkspace(
                     ),
                 )
                 Spacer(modifier = Modifier.height(14.dp))
-                Button(
+                BouncyPrimaryButton(
+                    text = "Nộp bài",
                     onClick = {
                         onSubmitAnswer(assignment.assignmentId, answerText)
                         answerText = ""
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Cobalt),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Text("Nộp bài", fontWeight = FontWeight.SemiBold)
-                }
+                )
             }
         }
     }
@@ -740,12 +884,31 @@ private fun SegmentPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "segment_pill_scale",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) AilangPalette.PureWhite else Color.Transparent,
+        animationSpec = tween(200),
+        label = "segment_pill_bg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+        animationSpec = tween(200),
+        label = "segment_pill_fg",
+    )
+
     Surface(
         modifier = modifier
+            .scale(scale)
             .clip(RoundedCornerShape(11.dp))
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         shape = RoundedCornerShape(11.dp),
-        color = if (selected) AilangPalette.PureWhite else Color.Transparent,
+        color = bgColor,
         shadowElevation = if (selected) 2.dp else 0.dp,
     ) {
         Box(
@@ -755,18 +918,106 @@ private fun SegmentPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+                color = fgColor,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssignmentItemCard(
+    assignment: Assignment,
+    isRecommended: Boolean,
+    onClick: () -> Unit,
+) {
+    val (bg, fg) = skillColors(assignment.skillType)
+    val (tierBg, tierFg) = tierColors(assignment.difficultyTier)
+    SoftCard(
+        padding = 14.dp,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = skillIcon(assignment.skillType),
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (isRecommended) {
+                        SoftPill(
+                            text = "Gợi ý",
+                            backgroundColor = AilangPalette.MintBg,
+                            textColor = AilangPalette.MintInk,
+                        )
+                    }
+                    SoftPill(
+                        text = "${assignment.difficultyTier.label} • ${assignment.difficultyLevel}",
+                        backgroundColor = tierBg,
+                        textColor = tierFg,
+                    )
+                    SoftPill(
+                        text = assignment.exerciseType,
+                        backgroundColor = AilangPalette.SoftMist,
+                        textColor = AilangPalette.MutedSlate,
+                    )
+                    assignment.tags.take(3).forEach { tag ->
+                        SoftPill(
+                            text = "#$tag",
+                            backgroundColor = bg.copy(alpha = 0.75f),
+                            textColor = fg,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = assignment.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = AilangPalette.SlateInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = assignment.contentPrompt,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AilangPalette.MutedSlate,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "Mở bài tập",
+                tint = AilangPalette.MutedSlate,
+            )
+        }
+    }
+}
+
 private fun skillLabel(skill: SkillType): String = when (skill) {
-    SkillType.SPEAKING -> "Nói"
-    SkillType.LISTENING -> "Nghe"
-    SkillType.READING -> "Đọc"
-    SkillType.WRITING -> "Viết"
+    SkillType.SPEAKING -> "Speaking"
+    SkillType.LISTENING -> "Listening"
+    SkillType.READING -> "Reading"
+    SkillType.WRITING -> "Writing"
 }
 
 private fun skillIcon(skill: SkillType): ImageVector = when (skill) {
@@ -776,13 +1027,15 @@ private fun skillIcon(skill: SkillType): ImageVector = when (skill) {
     SkillType.WRITING -> Icons.Rounded.EditNote
 }
 
+@Composable
 private fun skillColors(skill: SkillType): Pair<Color, Color> = when (skill) {
-    SkillType.SPEAKING -> AilangPalette.SoftSkyBg to AilangPalette.SkyInk
-    SkillType.LISTENING -> AilangPalette.AmberBg to AilangPalette.AmberInk
-    SkillType.READING -> AilangPalette.MintBg to AilangPalette.MintInk
-    SkillType.WRITING -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt
+    SkillType.SPEAKING -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt
+    SkillType.LISTENING -> AilangPalette.TealBg to AilangPalette.TealInk
+    SkillType.READING -> AilangPalette.IndigoBg to AilangPalette.IndigoInk
+    SkillType.WRITING -> AilangPalette.AmberBg to AilangPalette.AmberInk
 }
 
+@Composable
 private fun tierColors(tier: DifficultyTier): Pair<Color, Color> = when (tier) {
     DifficultyTier.EASY -> AilangPalette.MintBg to AilangPalette.MintInk
     DifficultyTier.NORMAL -> AilangPalette.SoftCobaltBg to AilangPalette.Cobalt

@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 
 data class RegisterRequestDto(
+    val username: String,
     val email: String,
     val password: String,
     @SerializedName("full_name") val fullName: String,
@@ -11,18 +12,53 @@ data class RegisterRequestDto(
 )
 
 data class LoginRequestDto(
-    val email: String,
+    val username: String,
     val password: String,
+)
+
+data class UserProfileUpdateDto(
+    @SerializedName("full_name") val fullName: String? = null,
+    @SerializedName("birth_date") val birthDate: String? = null,
+    val age: Int? = null,
+    val gender: String? = null,
+    val occupation: String? = null,
+    @SerializedName("target_level") val targetLevel: String? = null,
+    @SerializedName("target_levels") val targetLevels: List<String>? = null,
+    @SerializedName("learning_goal") val learningGoal: String? = null,
+    @SerializedName("learning_goals") val learningGoals: List<String>? = null,
 )
 
 data class UserDto(
     @SerializedName("user_id") val userId: String,
+    val username: String = "",
     val email: String,
     @SerializedName("full_name") val fullName: String,
+    @SerializedName("birth_date") val birthDate: String? = null,
+    val age: Int? = null,
+    val gender: String? = null,
+    val occupation: String? = null,
+    @SerializedName("target_level") val targetLevel: String = "B2",
+    @SerializedName("target_levels") val targetLevels: List<String> = emptyList(),
+    @SerializedName("learning_goal") val learningGoal: String? = null,
+    @SerializedName("learning_goals") val learningGoals: List<String> = emptyList(),
     val role: String,
     @SerializedName("current_level") val currentLevel: String,
     @SerializedName("fcm_token") val fcmToken: String? = null,
     @SerializedName("is_active") val isActive: Boolean = true,
+)
+
+data class UserRecommendationsDto(
+    @SerializedName("current_level") val currentLevel: String,
+    @SerializedName("target_level") val targetLevel: String,
+    @SerializedName("target_levels") val targetLevels: List<String> = emptyList(),
+    val occupation: String? = null,
+    @SerializedName("learning_goal") val learningGoal: String? = null,
+    @SerializedName("learning_goals") val learningGoals: List<String> = emptyList(),
+    @SerializedName("target_gap_steps") val targetGapSteps: Int = 0,
+    @SerializedName("focus_topics") val focusTopics: List<String> = emptyList(),
+    @SerializedName("ai_roadmap_summary") val aiRoadmapSummary: String = "",
+    @SerializedName("recommended_assignment_ids") val recommendedAssignmentIds: List<String> = emptyList(),
+    @SerializedName("recommended_assignments") val recommendedAssignments: List<AssignmentDto> = emptyList(),
 )
 
 data class TokenResponseDto(
@@ -177,4 +213,79 @@ data class UserAdminUpdateDto(
     val role: String? = null,
     @SerializedName("is_active") val isActive: Boolean? = null,
     @SerializedName("current_level") val currentLevel: String? = null,
+)
+
+data class AssignmentUpdateDto(
+    @SerializedName("skill_type") val skillType: String? = null,
+    val title: String? = null,
+    @SerializedName("content_prompt") val contentPrompt: String? = null,
+    @SerializedName("media_url") val mediaUrl: String? = null,
+    @SerializedName("reference_answers") val referenceAnswers: Map<String, Any>? = null,
+)
+
+data class PlacementQuestionDto(
+    @SerializedName("question_id") val questionId: String,
+    @SerializedName("skill_type") val skillType: String,
+    @SerializedName("cefr_level") val cefrLevel: String,
+    val prompt: String,
+    val options: List<String>,
+)
+
+data class PlacementSubmitRequestDto(
+    val answers: Map<String, Int>,
+)
+
+data class PlacementQuestionResultDto(
+    @SerializedName("question_id") val questionId: String,
+    @SerializedName("skill_type") val skillType: String,
+    @SerializedName("cefr_level") val cefrLevel: String,
+    val prompt: String,
+    val options: List<String>,
+    @SerializedName("selected_index") val selectedIndex: Int? = null,
+    @SerializedName("correct_index") val correctIndex: Int,
+    @SerializedName("is_correct") val isCorrect: Boolean,
+    val explanation: String,
+)
+
+data class PlacementResultDto(
+    @SerializedName("submission_id") val submissionId: String,
+    @SerializedName("user_id") val userId: String,
+    @SerializedName("score_percent") val scorePercent: Double,
+    @SerializedName("correct_count") val correctCount: Int,
+    @SerializedName("total_questions") val totalQuestions: Int,
+    @SerializedName("ai_recommended_level") val aiRecommendedLevel: String,
+    @SerializedName("effective_level") val effectiveLevel: String,
+    @SerializedName("effective_tier") val effectiveTier: String,
+    @SerializedName("lecturer_adjusted_level") val lecturerAdjustedLevel: String? = null,
+    @SerializedName("lecturer_note") val lecturerNote: String? = null,
+    @SerializedName("skill_scores") val skillScores: Map<String, Double> = emptyMap(),
+    @SerializedName("question_results") val questionResults: List<PlacementQuestionResultDto> = emptyList(),
+    @SerializedName("recommended_assignments") val recommendedAssignments: List<AssignmentDto> = emptyList(),
+    @SerializedName("submitted_at") val submittedAt: String,
+    @SerializedName("approved_at") val approvedAt: String? = null,
+)
+
+data class PlacementAdminRecordDto(
+    @SerializedName("submission_id") val submissionId: String,
+    @SerializedName("user_id") val userId: String,
+    @SerializedName("full_name") val fullName: String,
+    val email: String,
+    @SerializedName("current_level") val currentLevel: String,
+    @SerializedName("score_percent") val scorePercent: Double,
+    @SerializedName("correct_count") val correctCount: Int,
+    @SerializedName("total_questions") val totalQuestions: Int,
+    @SerializedName("ai_recommended_level") val aiRecommendedLevel: String,
+    @SerializedName("lecturer_adjusted_level") val lecturerAdjustedLevel: String? = null,
+    @SerializedName("lecturer_note") val lecturerNote: String? = null,
+    @SerializedName("skill_scores") val skillScores: Map<String, Double> = emptyMap(),
+    @SerializedName("recommended_assignment_ids") val recommendedAssignmentIds: List<String> = emptyList(),
+    @SerializedName("question_results") val questionResults: List<PlacementQuestionResultDto> = emptyList(),
+    @SerializedName("submitted_at") val submittedAt: String,
+    @SerializedName("approved_at") val approvedAt: String? = null,
+)
+
+data class PlacementAdjustRequestDto(
+    @SerializedName("adjusted_level") val adjustedLevel: String,
+    @SerializedName("lecturer_note") val lecturerNote: String = "",
+    @SerializedName("recommended_assignment_ids") val recommendedAssignmentIds: List<String>? = null,
 )

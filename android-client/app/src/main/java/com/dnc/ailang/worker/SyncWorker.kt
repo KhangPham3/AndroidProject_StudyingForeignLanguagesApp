@@ -53,6 +53,7 @@ class SyncWorker(
         return runCatching {
             val resp = app.apiService.syncBatch(payload)
             if (!resp.isSuccessful || resp.body() == null) {
+                app.serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
                 return Result.retry()
             }
             val body = resp.body()!!
@@ -85,6 +86,7 @@ class SyncWorker(
             app.studyRepository.refreshDailyPlan()
             Result.success()
         }.getOrElse {
+            app.serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
             Result.retry()
         }
     }

@@ -4,7 +4,9 @@ import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.ApproveSubmissionRequestDto
 import com.dnc.ailang.data.remote.AssignmentCreateDto
 import com.dnc.ailang.data.remote.AssignmentDto
+import com.dnc.ailang.data.remote.AssignmentUpdateDto
 import com.dnc.ailang.data.remote.LearningItemCreateDto
+import com.dnc.ailang.data.remote.PlacementAdjustRequestDto
 import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.SubmissionDto
 import com.dnc.ailang.data.remote.UserAdminUpdateDto
@@ -12,6 +14,8 @@ import com.dnc.ailang.data.remote.UserDto
 import com.dnc.ailang.domain.model.AgreementAnalytics
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.LearningItem
+import com.dnc.ailang.domain.model.PlacementAdminRecord
+import com.dnc.ailang.domain.model.PlacementQuestionResult
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.domain.model.Submission
 import com.dnc.ailang.domain.model.SubmissionStatus
@@ -95,30 +99,58 @@ class AdminRepositoryImpl(
         }
     }
 
+    private fun buildAssignmentRefMap(
+        skillType: SkillType,
+        contentPrompt: String,
+        difficultyLevel: String,
+        referenceText: String,
+        exerciseType: String,
+        tags: List<String>,
+    ): Map<String, Any> {
+        val base = when (skillType) {
+            SkillType.SPEAKING -> mutableMapOf<String, Any>(
+                "expected_text" to referenceText.ifBlank { contentPrompt },
+                "difficulty_level" to difficultyLevel,
+            )
+            SkillType.LISTENING, SkillType.READING -> mutableMapOf<String, Any>(
+                "accepted_answers" to listOf(referenceText.ifBlank { contentPrompt }),
+                "difficulty_level" to difficultyLevel,
+            )
+            SkillType.WRITING -> mutableMapOf<String, Any>(
+                "topic" to referenceText.ifBlank { contentPrompt },
+                "min_words" to 60,
+                "max_words" to 200,
+                "difficulty_level" to difficultyLevel,
+            )
+        }
+        if (exerciseType.isNotBlank()) {
+            base["exercise_type"] = exerciseType.trim()
+        }
+        val cleanedTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanedTags.isNotEmpty()) {
+            base["tags"] = cleanedTags
+        }
+        return base
+    }
+
     override suspend fun createAssignment(
         skillType: SkillType,
         title: String,
         contentPrompt: String,
         difficultyLevel: String,
         referenceText: String,
+        exerciseType: String,
+        tags: List<String>,
     ): Result<Assignment> = withContext(Dispatchers.IO) {
         runCatching {
-            val refMap: Map<String, Any> = when (skillType) {
-                SkillType.SPEAKING -> mapOf(
-                    "expected_text" to referenceText.ifBlank { contentPrompt },
-                    "difficulty_level" to difficultyLevel,
-                )
-                SkillType.LISTENING, SkillType.READING -> mapOf(
-                    "accepted_answers" to listOf(referenceText.ifBlank { contentPrompt }),
-                    "difficulty_level" to difficultyLevel,
-                )
-                SkillType.WRITING -> mapOf(
-                    "topic" to referenceText.ifBlank { contentPrompt },
-                    "min_words" to 60,
-                    "max_words" to 200,
-                    "difficulty_level" to difficultyLevel,
-                )
-            }
+            val refMap = buildAssignmentRefMap(
+                skillType = skillType,
+                contentPrompt = contentPrompt,
+                difficultyLevel = difficultyLevel,
+                referenceText = referenceText,
+                exerciseType = exerciseType,
+                tags = tags,
+            )
             val resp = callWithAutoDiscovery {
                 apiService.createAdminAssignment(
                     AssignmentCreateDto(
@@ -131,6 +163,43 @@ class AdminRepositoryImpl(
             }
             if (!resp.isSuccessful || resp.body() == null) {
                 error("Không thể tạo bài tập (${resp.code()})")
+            }
+            resp.body()!!.toDomain()
+        }
+    }
+
+    override suspend fun updateAssignment(
+        assignmentId: String,
+        skillType: SkillType,
+        title: String,
+        contentPrompt: String,
+        difficultyLevel: String,
+        referenceText: String,
+        exerciseType: String,
+        tags: List<String>,
+    ): Result<Assignment> = withContext(Dispatchers.IO) {
+        runCatching {
+            val refMap = buildAssignmentRefMap(
+                skillType = skillType,
+                contentPrompt = contentPrompt,
+                difficultyLevel = difficultyLevel,
+                referenceText = referenceText,
+                exerciseType = exerciseType,
+                tags = tags,
+            )
+            val resp = callWithAutoDiscovery {
+                apiService.updateAdminAssignment(
+                    assignmentId = assignmentId,
+                    body = AssignmentUpdateDto(
+                        skillType = skillType.name,
+                        title = title,
+                        contentPrompt = contentPrompt,
+                        referenceAnswers = refMap,
+                    ),
+                )
+            }
+            if (!resp.isSuccessful || resp.body() == null) {
+                error("Không thể cập nhật bài tập (${resp.code()})")
             }
             resp.body()!!.toDomain()
         }
@@ -239,6 +308,101 @@ class AdminRepositoryImpl(
         }
     }
 
+    override suspend fun getPlacementResults(): Result<List<PlacementAdminRecord>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = callWithAutoDiscovery { apiService.getAdminPlacementResults() }
+            if (!resp.isSuccessful || resp.body() == null) {
+                error("Không thể tải kết quả bài test (${resp.code()})")
+            }
+            resp.body()!!.map { dto ->
+                PlacementAdminRecord(
+                    submissionId = dto.submissionId,
+                    userId = dto.userId,
+                    fullName = dto.fullName,
+                    email = dto.email,
+                    currentLevel = dto.currentLevel,
+                    scorePercent = dto.scorePercent,
+                    correctCount = dto.correctCount,
+                    totalQuestions = dto.totalQuestions,
+                    aiRecommendedLevel = dto.aiRecommendedLevel,
+                    lecturerAdjustedLevel = dto.lecturerAdjustedLevel,
+                    lecturerNote = dto.lecturerNote,
+                    skillScores = dto.skillScores,
+                    recommendedAssignmentIds = dto.recommendedAssignmentIds,
+                    questionResults = dto.questionResults.map { q ->
+                        PlacementQuestionResult(
+                            questionId = q.questionId,
+                            skillType = runCatching { SkillType.valueOf(q.skillType) }.getOrDefault(SkillType.READING),
+                            cefrLevel = q.cefrLevel,
+                            prompt = q.prompt,
+                            options = q.options,
+                            selectedIndex = q.selectedIndex,
+                            correctIndex = q.correctIndex,
+                            isCorrect = q.isCorrect,
+                            explanation = q.explanation,
+                        )
+                    },
+                    submittedAt = dto.submittedAt,
+                    approvedAt = dto.approvedAt,
+                )
+            }
+        }
+    }
+
+    override suspend fun adjustPlacementResult(
+        submissionId: String,
+        adjustedLevel: String,
+        lecturerNote: String,
+        recommendedAssignmentIds: List<String>?,
+    ): Result<PlacementAdminRecord> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = callWithAutoDiscovery {
+                apiService.adjustPlacementResult(
+                    submissionId = submissionId,
+                    body = PlacementAdjustRequestDto(
+                        adjustedLevel = adjustedLevel,
+                        lecturerNote = lecturerNote,
+                        recommendedAssignmentIds = recommendedAssignmentIds,
+                    ),
+                )
+            }
+            if (!resp.isSuccessful || resp.body() == null) {
+                error("Không thể điều chỉnh trình độ (${resp.code()})")
+            }
+            val dto = resp.body()!!
+            PlacementAdminRecord(
+                submissionId = dto.submissionId,
+                userId = dto.userId,
+                fullName = dto.fullName,
+                email = dto.email,
+                currentLevel = dto.currentLevel,
+                scorePercent = dto.scorePercent,
+                correctCount = dto.correctCount,
+                totalQuestions = dto.totalQuestions,
+                aiRecommendedLevel = dto.aiRecommendedLevel,
+                lecturerAdjustedLevel = dto.lecturerAdjustedLevel,
+                lecturerNote = dto.lecturerNote,
+                skillScores = dto.skillScores,
+                recommendedAssignmentIds = dto.recommendedAssignmentIds,
+                questionResults = dto.questionResults.map { q ->
+                    PlacementQuestionResult(
+                        questionId = q.questionId,
+                        skillType = runCatching { SkillType.valueOf(q.skillType) }.getOrDefault(SkillType.READING),
+                        cefrLevel = q.cefrLevel,
+                        prompt = q.prompt,
+                        options = q.options,
+                        selectedIndex = q.selectedIndex,
+                        correctIndex = q.correctIndex,
+                        isCorrect = q.isCorrect,
+                        explanation = q.explanation,
+                    )
+                },
+                submittedAt = dto.submittedAt,
+                approvedAt = dto.approvedAt,
+            )
+        }
+    }
+
     private fun SubmissionDto.toDomain() = Submission(
         submissionId = submissionId,
         userId = userId,
@@ -267,13 +431,30 @@ class AdminRepositoryImpl(
         referenceAnswersJson = referenceAnswers?.toString() ?: "{}",
     )
 
-    private fun UserDto.toDomain() = User(
-        userId = userId,
-        email = email,
-        fullName = fullName,
-        role = UserRole.valueOf(role),
-        currentLevel = currentLevel,
-        fcmToken = fcmToken,
-        isActive = isActive,
-    )
+    private fun UserDto.toDomain(): User {
+        val parsedTargets = targetLevels.ifEmpty {
+            targetLevel.split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() }
+        }.ifEmpty { listOf("B2") }
+        val parsedGoals = learningGoals.ifEmpty {
+            learningGoal.orEmpty().split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() }
+        }
+        return User(
+            userId = userId,
+            username = username,
+            email = email,
+            fullName = fullName,
+            birthDate = birthDate,
+            age = age,
+            gender = gender,
+            occupation = occupation,
+            targetLevel = parsedTargets.joinToString(","),
+            targetLevels = parsedTargets,
+            learningGoal = parsedGoals.joinToString(",").ifBlank { null },
+            learningGoals = parsedGoals,
+            role = UserRole.valueOf(role),
+            currentLevel = currentLevel,
+            fcmToken = fcmToken,
+            isActive = isActive,
+        )
+    }
 }

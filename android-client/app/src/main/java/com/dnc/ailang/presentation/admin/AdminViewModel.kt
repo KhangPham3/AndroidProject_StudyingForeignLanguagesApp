@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.dnc.ailang.domain.model.AgreementAnalytics
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.LearningItem
+import com.dnc.ailang.domain.model.PlacementAdminRecord
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.domain.model.Submission
 import com.dnc.ailang.domain.model.User
@@ -25,6 +26,7 @@ data class AdminUiState(
     val submissions: List<Submission> = emptyList(),
     val assignments: List<Assignment> = emptyList(),
     val learningItems: List<LearningItem> = emptyList(),
+    val placementResults: List<PlacementAdminRecord> = emptyList(),
     val users: List<User> = emptyList(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -55,18 +57,21 @@ class AdminViewModel(
             val sDef = async { adminRepository.getSubmissionsQueue(queueStatus) }
             val asgDef = async { adminRepository.getAssignments(null) }
             val liDef = async { adminRepository.getLearningItems() }
+            val plDef = async { adminRepository.getPlacementResults() }
             val uDef = if (isAdmin) async { adminRepository.getUsers() } else null
 
             val aRes = aDef.await()
             val sRes = sDef.await()
             val asgRes = asgDef.await()
             val liRes = liDef.await()
+            val plRes = plDef.await()
             val uRes = uDef?.await()
 
             val firstErr = aRes.exceptionOrNull()?.message
                 ?: sRes.exceptionOrNull()?.message
                 ?: asgRes.exceptionOrNull()?.message
                 ?: liRes.exceptionOrNull()?.message
+                ?: plRes.exceptionOrNull()?.message
                 ?: uRes?.exceptionOrNull()?.message
 
             _uiState.update { state ->
@@ -76,6 +81,7 @@ class AdminViewModel(
                     submissions = sRes.getOrNull() ?: state.submissions,
                     assignments = asgRes.getOrNull() ?: state.assignments,
                     learningItems = liRes.getOrNull() ?: state.learningItems,
+                    placementResults = plRes.getOrNull() ?: state.placementResults,
                     users = uRes?.getOrNull() ?: state.users,
                     errorMessage = firstErr,
                 )
@@ -115,12 +121,17 @@ class AdminViewModel(
         }
     }
 
+    private fun parseTagsCsv(raw: String): List<String> =
+        raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
     fun createAssignment(
         skillType: SkillType,
         title: String,
         contentPrompt: String,
         difficultyLevel: String,
         referenceText: String,
+        exerciseType: String = "",
+        tagsCsv: String = "",
     ) {
         if (title.isBlank() || contentPrompt.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Vui lòng nhập tiêu đề và đề bài.") }
@@ -134,9 +145,46 @@ class AdminViewModel(
                 contentPrompt = contentPrompt.trim(),
                 difficultyLevel = difficultyLevel,
                 referenceText = referenceText.trim(),
+                exerciseType = exerciseType.trim(),
+                tags = parseTagsCsv(tagsCsv),
             )
             res.onSuccess {
                 _uiState.update { it.copy(statusMessage = "Đã tạo bài tập mới.") }
+                refreshAll()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun updateAssignment(
+        assignmentId: String,
+        skillType: SkillType,
+        title: String,
+        contentPrompt: String,
+        difficultyLevel: String,
+        referenceText: String,
+        exerciseType: String,
+        tagsCsv: String,
+    ) {
+        if (title.isBlank() || contentPrompt.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập tiêu đề và đề bài.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
+            val res = adminRepository.updateAssignment(
+                assignmentId = assignmentId,
+                skillType = skillType,
+                title = title.trim(),
+                contentPrompt = contentPrompt.trim(),
+                difficultyLevel = difficultyLevel,
+                referenceText = referenceText.trim(),
+                exerciseType = exerciseType.trim(),
+                tags = parseTagsCsv(tagsCsv),
+            )
+            res.onSuccess {
+                _uiState.update { it.copy(statusMessage = "Đã cập nhật bài tập và thẻ tag.") }
                 refreshAll()
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
@@ -212,6 +260,37 @@ class AdminViewModel(
                         statusMessage = "Đã cập nhật tài khoản ${updated.email}.",
                     )
                 }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun adjustPlacementResult(
+        submissionId: String,
+        adjustedLevel: String,
+        lecturerNote: String,
+        recommendedAssignmentIds: List<String>?,
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
+            val res = adminRepository.adjustPlacementResult(
+                submissionId = submissionId,
+                adjustedLevel = adjustedLevel,
+                lecturerNote = lecturerNote,
+                recommendedAssignmentIds = recommendedAssignmentIds,
+            )
+            res.onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        placementResults = state.placementResults.map {
+                            if (it.submissionId == updated.submissionId) updated else it
+                        },
+                        statusMessage = "Đã điều chỉnh trình độ ${updated.fullName} thành ${updated.currentLevel}.",
+                    )
+                }
+                refreshAll()
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
             }

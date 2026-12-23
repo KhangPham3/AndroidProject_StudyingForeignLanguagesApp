@@ -7,6 +7,9 @@ import com.dnc.ailang.domain.model.SpeechAssessmentResult
 import com.dnc.ailang.domain.model.SpeechScores
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -17,6 +20,7 @@ import okio.ByteString.Companion.toByteString
 class SpeechWebSocketClient(
     private val okHttpClient: OkHttpClient,
     private val tokenStore: TokenStore,
+    private val serverAutoDiscoverer: ServerAutoDiscoverer,
     private val gson: Gson = Gson(),
 ) {
     private var webSocket: WebSocket? = null
@@ -28,24 +32,32 @@ class SpeechWebSocketClient(
     }
 
     fun connect(itemId: String, jwtToken: String, listener: Listener) {
-        val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
-        connectUrl("$wsBaseUrl/ws/v1/speech/assess/$itemId?token=$jwtToken", listener)
+        connectPath("/ws/v1/speech/assess/$itemId?token=$jwtToken", listener, allowRetry = true)
     }
 
     fun connectAssignment(assignmentId: String, jwtToken: String, listener: Listener) {
-        val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
-        connectUrl("$wsBaseUrl/ws/v1/speech/assess-assignment/$assignmentId?token=$jwtToken", listener)
+        connectPath("/ws/v1/speech/assess-assignment/$assignmentId?token=$jwtToken", listener, allowRetry = true)
     }
 
-    private fun connectUrl(url: String, listener: Listener) {
+    private fun connectPath(relativePath: String, listener: Listener, allowRetry: Boolean) {
         close()
-        val request = Request.Builder().url(url).build()
+        val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
+        val request = Request.Builder()
+            .url("$wsBaseUrl$relativePath")
+            .header("Bypass-Tunnel-Reminder", "true")
+            .build()
         var receivedFinal = false
         var closedByClient = false
+        var opened = false
+        var retried = false
         lateinit var currentWs: WebSocket
         currentWs = okHttpClient.newWebSocket(
             request,
             object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    opened = true
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     runCatching {
                         val root = JsonParser.parseString(text).asJsonObject
@@ -83,6 +95,8 @@ class SpeechWebSocketClient(
                                         phonemes = phonemes,
                                         nextDueDate = root.get("next_due_date")?.takeIf { !it.isJsonNull }?.asString,
                                         submissionId = root.get("submission_id")?.takeIf { !it.isJsonNull }?.asString,
+                                        transcript = root.get("transcript")?.takeIf { !it.isJsonNull }?.asString ?: "",
+                                        feedbackNote = root.get("feedback_note")?.takeIf { !it.isJsonNull }?.asString,
                                     )
                                 )
                             }
@@ -94,7 +108,31 @@ class SpeechWebSocketClient(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!receivedFinal && !closedByClient && webSocket === this@SpeechWebSocketClient.webSocket) {
-                        listener.onError(t.message ?: "Không thể kết nối máy chủ phát âm")
+                        if (allowRetry && !opened && !retried) {
+                            retried = true
+                            CoroutineScope(Dispatchers.IO).launch {
+                                val recovered = serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+                                if (recovered != null) {
+                                    connectPath(relativePath, listener, allowRetry = false)
+                                } else {
+                                    val code = response?.code
+                                    val msg = if (code in setOf(502, 503, 504)) {
+                                        "Máy chủ phát âm tạm gián đoạn ($code). Vui lòng thử lại."
+                                    } else {
+                                        t.message ?: "Không thể kết nối máy chủ phát âm"
+                                    }
+                                    listener.onError(msg)
+                                }
+                            }
+                        } else {
+                            val code = response?.code
+                            val msg = if (code in setOf(502, 503, 504)) {
+                                "Máy chủ phát âm tạm gián đoạn ($code). Vui lòng thử lại."
+                            } else {
+                                t.message ?: "Không thể kết nối máy chủ phát âm"
+                            }
+                            listener.onError(msg)
+                        }
                     }
                 }
 

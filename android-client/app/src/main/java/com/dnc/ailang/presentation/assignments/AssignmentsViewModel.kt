@@ -16,6 +16,7 @@ import com.dnc.ailang.domain.usecase.SubmitAssignmentUseCase
 import com.google.gson.JsonParser
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +59,7 @@ class AssignmentsViewModel(
     val uiState: StateFlow<AssignmentsUiState> = _uiState.asStateFlow()
 
     private var recordingJob: Job? = null
+    private var resultTimeoutJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -206,7 +208,16 @@ class AssignmentsViewModel(
                 }
 
                 override fun onFinalAssessment(result: SpeechAssessmentResult) {
+                    resultTimeoutJob?.cancel()
+                    resultTimeoutJob = null
                     val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
+                    val statusMsg = if (result.scores.overall <= 15.0 && !result.feedbackNote.isNullOrBlank()) {
+                        "${result.feedbackNote} (%.1f/100)".format(result.scores.overall)
+                    } else {
+                        "Đã nộp bài Nói & AI chấm: %.1f/100 (Chờ Giảng viên Co-Grading)".format(
+                            result.scores.overall
+                        )
+                    }
                     _uiState.update {
                         it.copy(
                             isRecordingSpeaking = false,
@@ -214,9 +225,7 @@ class AssignmentsViewModel(
                             speakingAmplitude = 0f,
                             hasRecordedAudio = hasPcm,
                             speakingResult = result,
-                            statusMessage = "Đã nộp bài Nói & AI chấm: %.1f/100 (Chờ Giảng viên Co-Grading)".format(
-                                result.scores.overall
-                            ),
+                            statusMessage = statusMsg,
                         )
                     }
                     viewModelScope.launch {
@@ -225,6 +234,8 @@ class AssignmentsViewModel(
                 }
 
                 override fun onError(message: String) {
+                    resultTimeoutJob?.cancel()
+                    resultTimeoutJob = null
                     val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
                     _uiState.update {
                         it.copy(
@@ -266,6 +277,19 @@ class AssignmentsViewModel(
         recordingJob?.cancel()
         recordingJob = null
         speechWebSocketClient.sendEndOfStream()
+        resultTimeoutJob?.cancel()
+        resultTimeoutJob = viewModelScope.launch {
+            delay(18_000L)
+            if (_uiState.value.isWaitingSpeakingResult) {
+                speechWebSocketClient.close()
+                _uiState.update {
+                    it.copy(
+                        isWaitingSpeakingResult = false,
+                        statusMessage = "Hết thời gian chờ phản hồi AI (18s). Kiểm tra kết nối và thử lại.",
+                    )
+                }
+            }
+        }
         val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
         _uiState.update {
             it.copy(
@@ -317,6 +341,7 @@ class AssignmentsViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        resultTimeoutJob?.cancel()
         audioRecorderManager.stopStreaming()
         pcmAudioPlayer.stop()
         speechWebSocketClient.close()

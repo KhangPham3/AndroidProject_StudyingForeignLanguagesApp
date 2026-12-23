@@ -14,6 +14,7 @@ import com.dnc.ailang.domain.repository.AuthRepository
 import com.dnc.ailang.domain.usecase.GetDailyPlanUseCase
 import com.dnc.ailang.domain.usecase.RecordReviewUseCase
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +54,7 @@ class StudyViewModel(
     val uiState: StateFlow<StudyUiState> = _uiState.asStateFlow()
 
     private var recordingJob: Job? = null
+    private var resultTimeoutJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -204,7 +206,14 @@ class StudyViewModel(
                 }
 
                 override fun onFinalAssessment(result: SpeechAssessmentResult) {
+                    resultTimeoutJob?.cancel()
+                    resultTimeoutJob = null
                     val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
+                    val statusMsg = if (result.scores.overall <= 15.0 && !result.feedbackNote.isNullOrBlank()) {
+                        "${result.feedbackNote} (%.1f/100)".format(result.scores.overall)
+                    } else {
+                        "Điểm tổng: %.1f/100 | Lịch FSRS đã cập nhật".format(result.scores.overall)
+                    }
                     _uiState.update {
                         it.copy(
                             isRecordingSpeech = false,
@@ -212,13 +221,15 @@ class StudyViewModel(
                             recordingAmplitude = 0f,
                             hasRecordedAudio = hasPcm,
                             speechResult = result,
-                            statusMessage = "Điểm tổng: %.1f/100 | Lịch FSRS đã cập nhật".format(result.scores.overall),
+                            statusMessage = statusMsg,
                         )
                     }
                     // Keep the practiced card pinned so user can inspect IPA & replay audio without jumping
                 }
 
                 override fun onError(message: String) {
+                    resultTimeoutJob?.cancel()
+                    resultTimeoutJob = null
                     val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
                     _uiState.update {
                         it.copy(
@@ -260,6 +271,19 @@ class StudyViewModel(
         recordingJob?.cancel()
         recordingJob = null
         speechWebSocketClient.sendEndOfStream()
+        resultTimeoutJob?.cancel()
+        resultTimeoutJob = viewModelScope.launch {
+            delay(18_000L)
+            if (_uiState.value.isWaitingResult) {
+                speechWebSocketClient.close()
+                _uiState.update {
+                    it.copy(
+                        isWaitingResult = false,
+                        statusMessage = "Hết thời gian chờ phản hồi AI (18s). Kiểm tra kết nối và thử lại.",
+                    )
+                }
+            }
+        }
         val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
         _uiState.update {
             it.copy(
@@ -273,6 +297,7 @@ class StudyViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        resultTimeoutJob?.cancel()
         audioRecorderManager.stopStreaming()
         pcmAudioPlayer.stop()
         speechWebSocketClient.close()

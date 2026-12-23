@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.AilangClient" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#141311</item>
+        <item name="android:windowSplashScreenBackground">#141311</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>
