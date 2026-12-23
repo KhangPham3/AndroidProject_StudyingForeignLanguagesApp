@@ -109,6 +109,26 @@ services:
     depends_on:
       - backend
 
+  tunnel:
+    build:
+      context: ./tunnel
+      dockerfile: Dockerfile
+    container_name: ailang-tunnel
+    restart: unless-stopped
+    stop_grace_period: 5s
+    environment:
+      TUNNEL_SUBDOMAIN: ${TUNNEL_SUBDOMAIN:-efe-dnc-api-2026}
+      TARGET_HOST: backend
+      TARGET_PORT: "8000"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 6 -H 'Bypass-Tunnel-Reminder: true' https://${TUNNEL_SUBDOMAIN:-efe-dnc-api-2026}.loca.lt/health | grep -Eq '\"status\"[[:space:]]*:[[:space:]]*\"ok\"'"]
+      interval: 45s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+
 volumes:
   postgres_data:
   hf_cache:

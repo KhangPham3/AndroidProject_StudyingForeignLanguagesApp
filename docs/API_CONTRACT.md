@@ -23,7 +23,7 @@
 
 | Table (`init_database.sql`) | Key Columns (snake_case SQL & JSON) | Kotlin Room / DTO Field |
 | :--- | :--- | :--- |
-| `users` | `user_id`, `email`, `password_hash`, `full_name`, `role`, `current_level`, `fcm_token`, `is_active`, `created_at` | `userId`, `email`, `fullName`, `role`, `currentLevel`, `fcmToken`, `isActive` |
+| `users` | `user_id`, `username`, `email`, `password_hash`, `full_name`, `birth_date`, `age`, `gender`, `occupation`, `target_level`, `learning_goal`, `role`, `current_level`, `fcm_token`, `is_active`, `created_at` | `userId`, `username`, `email`, `fullName`, `birthDate`, `age`, `gender`, `occupation`, `targetLevels`, `learningGoals`, `role`, `currentLevel`, `fcmToken`, `isActive` |
 | `learning_items` | `item_id`, `content_text`, `ipa_transcription`, `sample_audio_url`, `difficulty_level`, `topic_tag`, `created_at` | `itemId`, `contentText`, `ipaTranscription`, `sampleAudioUrl`, `difficultyLevel`, `topicTag` |
 | `user_memory_states` | `state_id`, `user_id`, `item_id`, `difficulty`, `stability`, `retrievability`, `due_date`, `fsrs_weights` (21 floats), `updated_at` | `stateId`, `userId`, `itemId`, `difficulty`, `stability`, `retrievability`, `dueDate`, `fsrsWeights` / `fsrsWeightsJson`, `updatedAt` |
 | `review_logs` | `log_id`, `state_id`, `user_id`, `rating` (`1..4`), `elapsed_days`, `reviewed_at` | `logId`, `stateId`, `userId`, `itemId`, `rating`, `elapsedDays`, `reviewedAt`, `isSynced` (Room only) |
@@ -40,9 +40,11 @@
 | Method & Path | Role | Request Body | Response Status & Payload |
 | :--- | :--- | :--- | :--- |
 | `GET /health` | Public | — | `200`: `{"status": "ok", "mock_ai": "true"\|"false"}` |
-| `POST /api/v1/auth/register` | Public | `{"email", "password", "full_name", "current_level": "A1"}` | `201`: `UserOut` (`409` if duplicate email) |
-| `POST /api/v1/auth/login` | Public | `{"email", "password"}` | `200`: `{"access_token", "token_type": "bearer", "user": UserOut}` (`401`/`403`) |
+| `POST /api/v1/auth/register` | Public | `{"username", "email", "password", "full_name", "current_level": "A1"}` | `201`: `UserOut` (`409` if duplicate username/email) |
+| `POST /api/v1/auth/login` | Public | `{"username" \| "email", "password"}` | `200`: `{"access_token", "token_type": "bearer", "user": UserOut}` (`401`/`403`) |
 | `GET /api/v1/auth/me` | Any Auth | — | `200`: `UserOut` |
+| `PUT /api/v1/users/profile` | Any Auth | `{"full_name"?, "birth_date"?, "gender"?, "occupation"?, "target_levels"?, "learning_goals"?}` *(tuổi tự tính từ `birth_date`)* | `200`: `UserOut` |
+| `GET /api/v1/users/recommendations` | Any Auth | — | `200`: `UserRecommendationsOut` (AI roadmap + assignment IDs) |
 | `PUT /api/v1/users/fcm-token` | Any Auth | `{"fcm_token": "..."}` | `200`: `UserOut` |
 
 ### 3.2. FSRS v6 Study & Offline-First Sync
@@ -98,6 +100,8 @@
      {
        "type": "final",
        "assessment_id": "uuid",
+       "transcript": "I think this weather is wonderful",
+       "feedback_note": "Phát âm rất tốt!",
        "scores": {
          "accuracy": 86.5,
          "fluency": 82.0,

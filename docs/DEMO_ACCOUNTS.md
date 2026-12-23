@@ -9,12 +9,12 @@ Tài liệu này tổng hợp các tài khoản mẫu đã được khởi tạo
 
 ## 1. Danh sách Tài khoản Demo (Android & Web Admin Portal)
 
-| Vai trò (`Role`) | Email | Mật khẩu | Họ và tên | Trình độ | Giao diện sau khi đăng nhập |
-| :--- | :--- | :--- | :--- | :---: | :--- |
-| **ADMIN** | `admin@dnc.edu.vn` | `Demo@123456` | System Administrator | — | **Android:** Mở **Quản trị Hệ thống** (4 tab: *Tổng quan*, *Duyệt điểm*, *Bài tập*, *Tài khoản*)<br>**Streamlit:** Toàn quyền (*Bài tập*, *Chấm song song*, *Thống kê*, *Quản lý tài khoản*) |
-| **LECTURER** | `lecturer@dnc.edu.vn` | `Demo@123456` | Dr. Nguyen Minh Chau | — | **Android:** Mở **Cổng Giảng viên** (3 tab: *Tổng quan*, *Duyệt điểm*, *Bài tập*)<br>**Streamlit:** Quản lý *Bài tập*, *Chấm song song* và *Thống kê* |
-| **LEARNER** | `learner1@dnc.edu.vn` | `Demo@123456` | Tran Gia Khang | `A2` | **Android:** Mở giao diện học tập (*Luyện tập FSRS + Phát âm IPA*, *Bài tập 4 kỹ năng*) |
-| **LEARNER** | `learner2@dnc.edu.vn` | `Demo@123456` | Le Thi Thanh Truc | `B1` | **Android:** Mở giao diện học tập (*Luyện tập FSRS + Phát âm IPA*, *Bài tập 4 kỹ năng*) |
+| Vai trò (`Role`) | Tên đăng nhập (`username`) | Email (dự phòng) | Mật khẩu | Họ và tên | Trình độ → Mục tiêu | Giao diện sau khi đăng nhập |
+| :--- | :--- | :--- | :--- | :--- | :---: | :--- |
+| **ADMIN** | `admin` | `admin@dnc.edu.vn` | `Demo@123456` | System Administrator | `C2` | **Android:** Mở **Quản trị Hệ thống** (4 tab + Hồ sơ)<br>**Streamlit:** Toàn quyền (*Bài tập*, *Chấm song song*, *Thống kê*, *Quản lý tài khoản*) |
+| **LECTURER** | `lecturer` | `lecturer@dnc.edu.vn` | `Demo@123456` | Dr. Nguyen Minh Chau | `C2` | **Android:** Mở **Cổng Giảng viên** (3 tab + Hồ sơ)<br>**Streamlit:** Quản lý *Bài tập*, *Chấm song song* và *Thống kê* |
+| **LEARNER** | `learner1` | `learner1@dnc.edu.vn` | `Demo@123456` | Tran Gia Khang | `A2 → B2` | **Android:** Mở giao diện học tập (*Luyện tập*, *Kiểm tra*, *Bài tập*, *Hồ sơ*) |
+| **LEARNER** | `learner2` | `learner2@dnc.edu.vn` | `Demo@123456` | Le Thi Thanh Truc | `B1 → C1` | **Android:** Mở giao diện học tập (*Luyện tập*, *Kiểm tra*, *Bài tập*, *Hồ sơ*) |
 
 ---
 

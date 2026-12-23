@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="36" y1="24" x2="476" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(128 96) rotate(45) scale(260)">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bottomGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(410 430) rotate(45) scale(210)">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="bubbleShadow" x="72" y="96" width="368" height="344" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.18"/>
+    </filter>
+    <linearGradient id="waveLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="waveMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="waveMint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Square Icon Canvas -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#topGlow)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bottomGlow)"/>
+
+  <!-- Main Speech Bubble -->
+  <g filter="url(#bubbleShadow)">
+    <path d="M168 124H344C381.555 124 412 154.445 412 192V296C412 333.555 381.555 364 344 364H208L142 414C135.5 418.9 126.4 413.4 127.8 405.4L135.5 361.4C114 352.6 100 326.8 100 296V192C100 154.445 130.445 124 168 124Z" fill="#FFFFFF"/>
+  </g>
+
+  <!-- 5 Balanced Soundwave Bars inside Speech Bubble -->
+  <rect x="158" y="220" width="24" height="52" rx="12" fill="url(#waveLeft)"/>
+  <rect x="201" y="192" width="24" height="108" rx="12" fill="url(#waveMid)"/>
+  <rect x="244" y="168" width="24" height="156" rx="12" fill="url(#waveMid)"/>
+  <rect x="287" y="196" width="24" height="100" rx="12" fill="url(#waveMint)"/>
+  <rect x="330" y="216" width="24" height="60" rx="12" fill="#10B981"/>
+
+  <!-- Warm Amber AI Sparkle Star at Top-Right -->
+  <path d="M396 84C398.5 103.5 406.5 111.5 426 114C406.5 116.5 398.5 124.5 396 144C393.5 124.5 385.5 116.5 366 114C385.5 111.5 393.5 103.5 396 84Z" fill="#F59E0B"/>
+  <circle cx="430" cy="148" r="9" fill="#34D399"/>
+</svg>

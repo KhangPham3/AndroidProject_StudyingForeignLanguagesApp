@@ -1,0 +1,83 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  backend-tests:
+    name: Backend FastAPI & AI Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-server
+    env:
+      USE_MOCK_AI: "true"
+      CELERY_TASK_ALWAYS_EAGER: "true"
+      JWT_SECRET_KEY: "ci-ephemeral-secret-key-do-not-use-in-prod"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend-server/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Bytecode syntax check
+        run: python -m compileall -q app tests
+      - name: Run pytest (Mock AI & API E2E)
+        run: pytest -m "not real_ai" -v tests
+
+  admin-portal-check:
+    name: Streamlit Admin Portal Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-portal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check Python syntax for all portal pages
+        run: python -m py_compile app.py api_client.py theme.py pages/1_Assignments.py pages/2_Co_Grading.py pages/3_Analytics.py pages/4_Users.py
+
+  android-ci:
+    name: Android Unit Tests & Debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+      - name: Run unit tests & build Debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: english-for-everyone-debug-apk
+          path: android-client/app/build/outputs/apk/debug/app-debug.apk
+
+  infra-check:
+    name: Docker Compose & SQL Schema Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        run: docker compose config -q
+      - name: Verify SQL schema files exist and are non-empty
+        run: |
+          test -s database/init_database.sql
+          test -s database/seed_data.sql

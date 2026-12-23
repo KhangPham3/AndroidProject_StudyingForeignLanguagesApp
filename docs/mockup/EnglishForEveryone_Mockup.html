@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>English For Everyone — Product Design & Showcase Mockup</title>
+  <style>
+    :root {
+      --pearl: #F5F7FB;
+      --white: #FFFFFF;
+      --mist: #EEF3FA;
+      --border: #E2E8F0;
+      --cobalt-deep: #1D4ED8;
+      --cobalt: #2563EB;
+      --sky: #0EA5E9;
+      --mint: #10B981;
+      --mint-bg: #ECFDF5;
+      --mint-ink: #047857;
+      --amber: #F59E0B;
+      --amber-bg: #FFFBEB;
+      --amber-ink: #B45309;
+      --coral: #F43F5E;
+      --coral-bg: #FFF1F2;
+      --coral-ink: #BE123C;
+      --indigo: #4F46E5;
+      --indigo-bg: #EEF2FF;
+      --teal: #0D9488;
+      --teal-bg: #F0FDFA;
+      --ink: #0F172A;
+      --muted: #64748B;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background: #E7EEF8;
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    /* 16:9 Showcase Slide Canvas */
+    .canvas {
+      width: 1440px;
+      min-height: 810px;
+      background:
+        radial-gradient(circle at 90% 8%, rgba(14, 165, 233, 0.14), transparent 36%),
+        radial-gradient(circle at 10% 18%, rgba(37, 99, 235, 0.10), transparent 34%),
+        radial-gradient(circle at 52% 94%, rgba(16, 185, 129, 0.08), transparent 38%),
+        var(--pearl);
+      border-radius: 32px;
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      box-shadow: 0 32px 80px rgba(15, 23, 42, 0.12);
+      padding: 36px 44px 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .brand-icon {
+      width: 74px;
+      height: 74px;
+      border-radius: 20px;
+      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.28);
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.6px;
+      color: var(--ink);
+    }
+    .brand-sub {
+      margin-top: 4px;
+      font-size: 14px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    /* Color Swatches */
+    .palette {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--white);
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 18px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+    }
+    .swatch {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      border: 2px solid #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+    }
+
+    /* 4 Phone Mockups Grid */
+    .phones-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 24px;
+      align-items: stretch;
+    }
+    .phone-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .phone {
+      width: 100%;
+      height: 516px;
+      background: #0F172A;
+      border-radius: 34px;
+      padding: 10px;
+      box-shadow: 0 22px 46px rgba(15, 23, 42, 0.16);
+      position: relative;
+    }
+    .screen {
+      width: 100%;
+      height: 100%;
+      background: var(--pearl);
+      border-radius: 25px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      position: relative;
+    }
+    .notch {
+      width: 78px;
+      height: 14px;
+      background: #0F172A;
+      border-radius: 999px;
+      margin: 0 auto 10px;
+      flex-shrink: 0;
+    }
+    .phone-caption {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      text-align: center;
+    }
+    .phone-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+      text-align: center;
+    }
+
+    /* Shared mini UI blocks */
+    .mini-card {
+      background: var(--white);
+      border: 1px solid #E8EEF5;
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .sec-title {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-bottom: 6px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .mini-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+    }
+
+    /* Screen 1: Login */
+    .s1-hero {
+      text-align: center;
+      margin: 10px 0 14px;
+    }
+    .s1-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      margin: 0 auto 8px;
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.25);
+    }
+    .s1-seg {
+      background: var(--mist);
+      padding: 3px;
+      border-radius: 12px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      margin-bottom: 10px;
+    }
+    .s1-seg span {
+      text-align: center;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px;
+      border-radius: 9px;
+    }
+    .s1-seg .active {
+      background: var(--white);
+      color: var(--cobalt);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+    .input-box {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 9px 10px;
+      font-size: 11px;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+    .btn-grad {
+      background: linear-gradient(135deg, var(--cobalt-deep), var(--cobalt), var(--sky));
+      color: #fff;
+      text-align: center;
+      padding: 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-top: 4px;
+      box-shadow: 0 6px 14px rgba(37, 99, 235, 0.25);
+    }
+
+    /* Screen 2: Speaking AI */
+    .ipa-text {
+      font-size: 11px;
+      color: #0369A1;
+      margin-top: 4px;
+      font-family: "DejaVu Sans", "Segoe UI", sans-serif;
+    }
+    .mic-zone {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 8px 0;
+    }
+    .mic-ring {
+      width: 58px;
+      height: 58px;
+      border-radius: 999px;
+      background: #EFF6FF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mic-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--cobalt), var(--sky));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 18px;
+      box-shadow: 0 6px 14px rgba(37, 99, 235, 0.30);
+    }
+    .score-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .donut {
+      width: 54px;
+      height: 54px;
+      border-radius: 999px;
+      background: conic-gradient(var(--mint) 0% 84%, var(--mist) 84% 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .donut-inner {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      background: var(--white);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      line-height: 1;
+    }
+    .word-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .wchip {
+      padding: 4px 7px;
+      border-radius: 9px;
+      font-size: 10px;
+      font-weight: 700;
+      text-align: center;
+    }
+    .wchip small { display: block; font-weight: 500; font-size: 9px; }
+    .fsrs-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+      margin-top: auto;
+      padding-top: 8px;
+    }
+    .fsrs-btn {
+      text-align: center;
+      padding: 7px 2px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    /* Screen 3: 4 Skills */
+    .chip-row {
+      display: flex;
+      gap: 5px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .assign-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 10px;
+      background: var(--white);
+      border: 1px solid #E8EEF5;
+      border-radius: 14px;
+      margin-bottom: 7px;
+    }
+    .skill-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+
+    /* Screen 4: Admin / Lecturer */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .kpi-card {
+      background: var(--white);
+      border: 1px solid #E8EEF5;
+      border-radius: 14px;
+      padding: 10px;
+    }
+    .kpi-val {
+      font-size: 19px;
+      font-weight: 800;
+      margin-top: 3px;
+    }
+
+    /* Footer tech bar */
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--white);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 12px 22px;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+    }
+    .metrics {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .metric-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .metric-tag {
+      background: #EFF6FF;
+      color: var(--cobalt);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+    }
+  </style>
+</head>
+<body>
+  <main class="canvas">
+    <!-- Top Brand & Color System -->
+    <header class="header">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 512 512" fill="none">
+          <defs>
+            <linearGradient id="hdGrad" x1="36" y1="24" x2="476" y2="488" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1D4ED8"/>
+              <stop offset="52%" stop-color="#2563EB"/>
+              <stop offset="100%" stop-color="#0EA5E9"/>
+            </linearGradient>
+          </defs>
+          <rect width="512" height="512" rx="124" fill="url(#hdGrad)"/>
+          <path d="M168 124H344C381.555 124 412 154.445 412 192V296C412 333.555 381.555 364 344 364H208L142 414C135.5 418.9 126.4 413.4 127.8 405.4L135.5 361.4C114 352.6 100 326.8 100 296V192C100 154.445 130.445 124 168 124Z" fill="#FFFFFF"/>
+          <rect x="158" y="220" width="24" height="52" rx="12" fill="#2563EB"/>
+          <rect x="201" y="192" width="24" height="108" rx="12" fill="#2563EB"/>
+          <rect x="244" y="168" width="24" height="156" rx="12" fill="#0EA5E9"/>
+          <rect x="287" y="196" width="24" height="100" rx="12" fill="#0EA5E9"/>
+          <rect x="330" y="216" width="24" height="60" rx="12" fill="#10B981"/>
+          <path d="M396 84C398.5 103.5 406.5 111.5 426 114C406.5 116.5 398.5 124.5 396 144C393.5 124.5 385.5 116.5 366 114C385.5 111.5 393.5 103.5 396 84Z" fill="#F59E0B"/>
+          <circle cx="430" cy="148" r="9" fill="#34D399"/>
+        </svg>
+        <div>
+          <h1 class="brand-title">English For Everyone</h1>
+          <p class="brand-sub">Ứng dụng Học Ngoại ngữ Cá nhân hóa Tích hợp AI • Android Native (Jetpack Compose Material 3)</p>
+        </div>
+      </div>
+
+      <div class="palette" aria-label="Bảng màu nhận diện">
+        <div class="swatch"><span class="dot" style="background:#2563EB"></span>Cobalt #2563EB</div>
+        <div class="swatch"><span class="dot" style="background:#0EA5E9"></span>Sky #0EA5E9</div>
+        <div class="swatch"><span class="dot" style="background:#10B981"></span>Mint #10B981</div>
+        <div class="swatch"><span class="dot" style="background:#F59E0B"></span>Amber #F59E0B</div>
+        <div class="swatch"><span class="dot" style="background:#F5F7FB"></span>Pearl #F5F7FB</div>
+      </div>
+    </header>
+
+    <!-- 4 Mockup Screens -->
+    <section class="phones-grid">
+      <!-- Screen 1: Login -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="screen">
+            <div class="notch"></div>
+            <div class="s1-hero">
+              <svg class="s1-icon" viewBox="0 0 512 512" fill="none">
+                <rect width="512" height="512" rx="124" fill="#2563EB"/>
+                <path d="M168 124H344C381.555 124 412 154.445 412 192V296C412 333.555 381.555 364 344 364H208L142 414C135.5 418.9 126.4 413.4 127.8 405.4L135.5 361.4C114 352.6 100 326.8 100 296V192C100 154.445 130.445 124 168 124Z" fill="#FFFFFF"/>
+                <rect x="158" y="220" width="24" height="52" rx="12" fill="#2563EB"/>
+                <rect x="201" y="192" width="24" height="108" rx="12" fill="#2563EB"/>
+                <rect x="244" y="168" width="24" height="156" rx="12" fill="#0EA5E9"/>
+                <rect x="287" y="196" width="24" height="100" rx="12" fill="#0EA5E9"/>
+                <rect x="330" y="216" width="24" height="60" rx="12" fill="#10B981"/>
+                <path d="M396 84C398.5 103.5 406.5 111.5 426 114C406.5 116.5 398.5 124.5 396 144C393.5 124.5 385.5 116.5 366 114C385.5 111.5 393.5 103.5 396 84Z" fill="#F59E0B"/>
+              </svg>
+              <div style="font-size:16px;font-weight:800;">English For Everyone</div>
+              <div style="font-size:10px;color:var(--muted);">Tiếng Anh Mỹ • 4 Kỹ năng</div>
+            </div>
+            <div class="s1-seg">
+              <span class="active">Đăng nhập</span>
+              <span style="color:var(--muted)">Đăng ký</span>
+            </div>
+            <div class="mini-card">
+              <div class="sec-title">Tài khoản học tập</div>
+              <div class="input-box">learner1@dnc.edu.vn</div>
+              <div class="input-box" style="display:flex;justify-content:space-between;color:var(--muted);">
+                <span>••••••••••</span><span>👁</span>
+              </div>
+              <div class="btn-grad">Đăng nhập</div>
+            </div>
+            <div style="margin-top:auto;text-align:center;">
+              <span class="pill" style="background:#EFF6FF;color:#2563EB;">Phát âm IPA • FSRS v6 • 4 Kỹ năng</span>
+            </div>
+          </div>
+        </div>
+        <div class="phone-caption">1. Đăng nhập & Chuyển cảnh mượt</div>
+        <div class="phone-sub">Chạm icon 5 lần mở Server IP • Animation xuất hiện</div>
+      </div>
+
+      <!-- Screen 2: AI Speaking & IPA -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="screen">
+            <div class="notch"></div>
+            <div class="topbar">
+              <div class="topbar-left">
+                <span class="mini-badge" style="background:linear-gradient(135deg,#2563EB,#0EA5E9);display:inline-block;"></span>
+                English For Everyone
+              </div>
+              <span style="font-size:11px;color:var(--muted);">↪</span>
+            </div>
+            <div class="mini-card" style="padding:10px;margin-bottom:8px;">
+              <div class="sec-title">Câu mẫu & Phiên âm IPA</div>
+              <div style="font-size:13px;font-weight:700;line-height:1.3;">Good feedback helps learners fix mistakes.</div>
+              <div class="ipa-text">/ɡʊd ˈfiːdbæk hɛlps ˈlɜːrnərz fɪks mɪˈsteɪks/</div>
+            </div>
+            <div class="mini-card" style="padding:10px;">
+              <div class="sec-title" style="color:var(--sky);">Luyện phát âm AI</div>
+              <div class="mic-zone">
+                <div class="mic-ring"><div class="mic-btn">🎙</div></div>
+              </div>
+              <div class="score-row">
+                <div class="donut"><div class="donut-inner">84<span style="font-size:8px;color:var(--muted);">điểm</span></div></div>
+                <div style="font-size:10px;line-height:1.5;color:var(--ink);">
+                  <b>Chính xác:</b> 86 • <b>Trôi chảy:</b> 82<br/>
+                  <b>Đầy đủ:</b> 95 • <b>Ngữ điệu:</b> 80
+                </div>
+              </div>
+              <div class="word-chips">
+                <div class="wchip" style="background:var(--mint-bg);color:var(--mint-ink);">Good<small>/ɡʊd/</small></div>
+                <div class="wchip" style="background:var(--coral-bg);color:var(--coral-ink);">feedback<small>/ˈfiːdbæk/</small></div>
+                <div class="wchip" style="background:var(--amber-bg);color:var(--amber-ink);">helps<small>/hɛlps/</small></div>
+                <div class="wchip" style="background:var(--mint-bg);color:var(--mint-ink);">mistakes<small>/mɪˈsteɪks/</small></div>
+              </div>
+            </div>
+            <div class="fsrs-row">
+              <div class="fsrs-btn" style="background:var(--coral-bg);color:var(--coral-ink);">Again</div>
+              <div class="fsrs-btn" style="background:var(--amber-bg);color:var(--amber-ink);">Hard</div>
+              <div class="fsrs-btn" style="background:#EFF6FF;color:var(--cobalt);">Good</div>
+              <div class="fsrs-btn" style="background:var(--mint-bg);color:var(--mint-ink);">Easy</div>
+            </div>
+          </div>
+        </div>
+        <div class="phone-caption">2. Luyện nói IPA & Ôn tập FSRS</div>
+        <div class="phone-sub">Gom âm vị theo từ (Xanh/Vàng/Đỏ) • Tự dừng im lặng 1.5s</div>
+      </div>
+
+      <!-- Screen 3: 4-Skill Assignments -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="screen">
+            <div class="notch"></div>
+            <div class="topbar">
+              <div class="topbar-left">Bài tập 4 Kỹ năng</div>
+              <span class="pill" style="background:#EFF6FF;color:#2563EB;">12 bài</span>
+            </div>
+            <div class="s1-seg">
+              <span class="active">Bài tập (12)</span>
+              <span style="color:var(--muted)">Đã nộp (6)</span>
+            </div>
+            <div class="chip-row">
+              <span class="pill" style="background:var(--cobalt);color:#fff;">Tất cả</span>
+              <span class="pill" style="background:#ECFDF5;color:#047857;">Easy (A1–A2)</span>
+              <span class="pill" style="background:#EFF6FF;color:#2563EB;">Normal (B1–B2)</span>
+              <span class="pill" style="background:#FFF1F2;color:#BE123C;">Hard (C1–C2)</span>
+            </div>
+            <div class="assign-item">
+              <div class="skill-ico" style="background:#EFF6FF;color:#2563EB;">🎙</div>
+              <div>
+                <div style="font-size:11px;font-weight:700;">Speaking • Pitching Ideas</div>
+                <div style="font-size:10px;color:var(--muted);">Normal • B1 • Tự động chấm GOP</div>
+              </div>
+            </div>
+            <div class="assign-item">
+              <div class="skill-ico" style="background:var(--teal-bg);color:var(--teal);">🎧</div>
+              <div>
+                <div style="font-size:11px;font-weight:700;">Listening • Daily Tech News</div>
+                <div style="font-size:10px;color:var(--muted);">Easy • A2 • Nghe 1.0x / 0.75x</div>
+              </div>
+            </div>
+            <div class="assign-item">
+              <div class="skill-ico" style="background:var(--indigo-bg);color:var(--indigo);">📖</div>
+              <div>
+                <div style="font-size:11px;font-weight:700;">Reading • Academic Essay</div>
+                <div style="font-size:10px;color:var(--muted);">Hard • C1 • MiniLM Semantic</div>
+              </div>
+            </div>
+            <div class="assign-item">
+              <div class="skill-ico" style="background:var(--amber-bg);color:var(--amber-ink);">✍</div>
+              <div>
+                <div style="font-size:11px;font-weight:700;">Writing • Work-Life Balance</div>
+                <div style="font-size:10px;color:var(--muted);">Normal • B2 • Chấm ngữ pháp + ý</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="phone-caption">3. Bài tập 4 Kỹ năng & 3 Cấp độ</div>
+        <div class="phone-sub">Phân màu rõ từng kỹ năng • Chuyển cảnh slide ngang</div>
+      </div>
+
+      <!-- Screen 4: Staff Portal -->
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="screen">
+            <div class="notch"></div>
+            <div class="topbar">
+              <div class="topbar-left">
+                Quản trị Hệ thống
+                <span class="pill" style="background:#EFF6FF;color:#2563EB;">ADMIN</span>
+              </div>
+              <span style="font-size:11px;color:var(--muted);">↪</span>
+            </div>
+            <div class="sec-title">Thống kê Chấm song song AI – Giảng viên</div>
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div style="font-size:10px;color:var(--muted);">Độ đồng thuận</div>
+                <div class="kpi-val" style="color:var(--mint-ink);">91.7%</div>
+              </div>
+              <div class="kpi-card">
+                <div style="font-size:10px;color:var(--muted);">Sai số MAE</div>
+                <div class="kpi-val" style="color:var(--cobalt);">3.69</div>
+              </div>
+            </div>
+            <div class="mini-card" style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:11px;font-weight:700;">Bài chờ duyệt (AI_PROCESSED)</span>
+                <span class="pill" style="background:var(--amber-bg);color:var(--amber-ink);">5 bài</span>
+              </div>
+              <div style="font-size:10px;color:var(--muted);margin-top:6px;">
+                Tran Gia Khang • Writing B2<br/>
+                Điểm AI gợi ý: <b style="color:var(--cobalt);">82.5 / 100</b>
+              </div>
+              <div class="btn-grad" style="padding:7px;font-size:10px;margin-top:8px;">Duyệt điểm chính thức</div>
+            </div>
+            <div class="mini-card">
+              <div style="font-size:11px;font-weight:700;">Phân quyền đa vai trò</div>
+              <div style="font-size:10px;color:var(--muted);margin-top:4px;">
+                • <b>ADMIN:</b> 4 tab + Quản lý tài khoản<br/>
+                • <b>LECTURER:</b> 3 tab (Duyệt điểm & Bài tập)
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="phone-caption">4. Cổng Giảng viên & Quản trị</div>
+        <div class="phone-sub">Xác nhận đăng xuất an toàn • Co-Grading MAE 3.69</div>
+      </div>
+    </section>
+
+    <!-- Bottom Verified Metrics Bar -->
+    <footer class="footer">
+      <div class="metrics">
+        <div class="metric-badge"><span class="metric-tag">SpeechOcean762</span> PCC = 0.7631 (LightGBM 40 features)</div>
+        <div class="metric-badge"><span class="metric-tag">WebSocket</span> Độ trễ CPU ấm 0.843s (&lt; 1.0s)</div>
+        <div class="metric-badge"><span class="metric-tag">FSRS v6</span> 89.28% Recall • Offline Room SQLite</div>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:var(--cobalt);">100% Open-Source • FastAPI + Compose + PostgreSQL</div>
+    </footer>
+  </main>
+</body>
+</html>

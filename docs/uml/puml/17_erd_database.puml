@@ -9,9 +9,16 @@ hide circle
 entity "users" as users {
   * **user_id** : UUID <<PK>>
   --
+  * username : VARCHAR(64) <<UNIQUE>>
   * email : VARCHAR(255) <<UNIQUE>>
   * password_hash : VARCHAR(255)
   * full_name : VARCHAR(255)
+    birth_date : DATE
+    age : SMALLINT
+    gender : VARCHAR(20)
+    occupation : VARCHAR(50)
+  * target_level : VARCHAR(100)
+    learning_goal : VARCHAR(255)
   * role : user_role <<ENUM>>
   * current_level : VARCHAR(50)
     fcm_token : TEXT
