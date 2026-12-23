@@ -34,9 +34,16 @@ END $$;
 -- 1. users
 CREATE TABLE IF NOT EXISTS users (
     user_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    username       VARCHAR(64) NOT NULL UNIQUE,
     email          VARCHAR(255) NOT NULL UNIQUE,
     password_hash  VARCHAR(255) NOT NULL,
     full_name      VARCHAR(255) NOT NULL,
+    birth_date     DATE NULL,
+    age            SMALLINT NULL CHECK (age BETWEEN 6 AND 120),
+    gender         VARCHAR(20) NULL,
+    occupation     VARCHAR(50) NULL,
+    target_level   VARCHAR(100) NOT NULL DEFAULT 'B2',
+    learning_goal  VARCHAR(255) NULL,
     role           user_role NOT NULL DEFAULT 'LEARNER',
     current_level  VARCHAR(50) NOT NULL DEFAULT 'A1',
     fcm_token      TEXT NULL,
@@ -45,6 +52,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_role ON users (role);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
 
 -- 2. learning_items
 CREATE TABLE IF NOT EXISTS learning_items (

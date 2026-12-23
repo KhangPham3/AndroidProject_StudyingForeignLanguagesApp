@@ -10,40 +10,72 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- ============================================================================
 -- 1. USERS (4 accounts: 1 ADMIN, 1 LECTURER, 2 LEARNER)
 -- ============================================================================
-INSERT INTO users (user_id, email, password_hash, full_name, role, current_level, is_active)
+INSERT INTO users (
+    user_id, username, email, password_hash, full_name,
+    birth_date, age, gender, occupation, target_level, learning_goal,
+    role, current_level, is_active
+)
 VALUES
     (
         '10000000-0000-0000-0000-000000000001',
+        'admin',
         'admin@dnc.edu.vn',
         crypt('Demo@123456', gen_salt('bf', 10)),
         'System Administrator',
+        NULL,
+        NULL,
+        NULL,
+        'OTHER',
+        'C2',
+        'ACADEMIC',
         'ADMIN',
         'C2',
         TRUE
     ),
     (
         '10000000-0000-0000-0000-000000000002',
+        'lecturer',
         'lecturer@dnc.edu.vn',
         crypt('Demo@123456', gen_salt('bf', 10)),
         'Dr. Nguyen Minh Chau',
+        NULL,
+        NULL,
+        NULL,
+        'OTHER',
+        'C2',
+        'ACADEMIC',
         'LECTURER',
         'C2',
         TRUE
     ),
     (
         '10000000-0000-0000-0000-000000000003',
+        'learner1',
         'learner1@dnc.edu.vn',
         crypt('Demo@123456', gen_salt('bf', 10)),
         'Tran Gia Khang',
+        '2006-05-15',
+        20,
+        'MALE',
+        'STUDENT',
+        'B2',
+        'IELTS_TOEIC',
         'LEARNER',
         'A2',
         TRUE
     ),
     (
         '10000000-0000-0000-0000-000000000004',
+        'learner2',
         'learner2@dnc.edu.vn',
         crypt('Demo@123456', gen_salt('bf', 10)),
         'Le Thi Thanh Truc',
+        '2002-08-20',
+        24,
+        'FEMALE',
+        'WORKING_PROFESSIONAL',
+        'C1',
+        'CAREER',
         'LEARNER',
         'B1',
         TRUE
