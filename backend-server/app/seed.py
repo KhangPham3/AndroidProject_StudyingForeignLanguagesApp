@@ -10,10 +10,10 @@ from app.models.enums import SkillType, UserRole
 from app.models.models import Assignment, LearningItem, User
 
 SEED_USERS = [
-    (uuid.UUID("10000000-0000-0000-0000-000000000001"), "admin@dnc.edu.vn", "System Administrator", UserRole.ADMIN, "C2"),
-    (uuid.UUID("10000000-0000-0000-0000-000000000002"), "lecturer@dnc.edu.vn", "Dr. Nguyen Minh Chau", UserRole.LECTURER, "C2"),
-    (uuid.UUID("10000000-0000-0000-0000-000000000003"), "learner1@dnc.edu.vn", "Tran Gia Khang", UserRole.LEARNER, "A2"),
-    (uuid.UUID("10000000-0000-0000-0000-000000000004"), "learner2@dnc.edu.vn", "Le Thi Thanh Truc", UserRole.LEARNER, "B1"),
+    (uuid.UUID("10000000-0000-0000-0000-000000000001"), "admin", "admin@dnc.edu.vn", "System Administrator", UserRole.ADMIN, "C2", None, None, "OTHER", "C2", "ACADEMIC"),
+    (uuid.UUID("10000000-0000-0000-0000-000000000002"), "lecturer", "lecturer@dnc.edu.vn", "Dr. Nguyen Minh Chau", UserRole.LECTURER, "C2", None, None, "OTHER", "C2", "ACADEMIC"),
+    (uuid.UUID("10000000-0000-0000-0000-000000000003"), "learner1", "learner1@dnc.edu.vn", "Tran Gia Khang", UserRole.LEARNER, "A2", 20, "MALE", "STUDENT", "B2", "IELTS_TOEIC"),
+    (uuid.UUID("10000000-0000-0000-0000-000000000004"), "learner2", "learner2@dnc.edu.vn", "Le Thi Thanh Truc", UserRole.LEARNER, "B1", 24, "FEMALE", "WORKING_PROFESSIONAL", "C1", "CAREER"),
 ]
 
 SEED_LEARNING_ITEMS = [
@@ -114,16 +114,22 @@ async def seed_dev_data() -> None:
     seed_password = os.getenv("SEED_DEV_PASSWORD")
     async with AsyncSessionLocal() as db:
         lecturer_id: uuid.UUID | None = None
-        for uid, email, full_name, role, level in SEED_USERS:
+        for uid, username, email, full_name, role, level, age, gender, occupation, target_level, learning_goal in SEED_USERS:
             existing_user = (
                 await db.execute(select(User).where(User.email == email))
             ).scalar_one_or_none()
             if existing_user is None and seed_password:
                 existing_user = User(
                     user_id=uid,
+                    username=username,
                     email=email,
                     password_hash=hash_password(seed_password),
                     full_name=full_name,
+                    age=age,
+                    gender=gender,
+                    occupation=occupation,
+                    target_level=target_level,
+                    learning_goal=learning_goal,
                     role=role,
                     current_level=level,
                     is_active=True,

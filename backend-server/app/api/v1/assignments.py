@@ -8,6 +8,7 @@ from app.models.enums import SkillType
 from app.models.models import Assignment, LearningItem, User
 from app.schemas.assignment import AssignmentOut
 from app.schemas.study import LearningItemOut
+from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
 
 router = APIRouter(tags=["Assignments & Learning Items"])
 
@@ -32,12 +33,34 @@ async def list_learning_items(
 @router.get("/assignments", response_model=list[AssignmentOut])
 async def list_assignments(
     skill_type: SkillType | None = Query(default=None),
+    difficulty_level: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
     _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[Assignment]:
-    """List assignments optionally filtered by skill_type."""
-    stmt = select(Assignment).order_by(Assignment.created_at.desc())
+    """List assignments optionally filtered by skill_type, difficulty_level, or tag."""
+    stmt = (
+        select(Assignment)
+        .where(Assignment.assignment_id != PLACEMENT_ASSIGNMENT_ID)
+        .order_by(Assignment.created_at.desc())
+    )
     if skill_type is not None:
         stmt = stmt.where(Assignment.skill_type == skill_type)
     res = await db.execute(stmt)
-    return list(res.scalars().all())
+    items = list(res.scalars().all())
+
+    if difficulty_level is not None:
+        target_lvl = difficulty_level.strip().upper()
+        items = [
+            a
+            for a in items
+            if str((a.reference_answers or {}).get("difficulty_level") or "B1").upper() == target_lvl
+        ]
+    if tag is not None:
+        target_tag = tag.strip().lower()
+        items = [
+            a
+            for a in items
+            if target_tag in [str(t).lower() for t in ((a.reference_answers or {}).get("tags") or [])]
+        ]
+    return items

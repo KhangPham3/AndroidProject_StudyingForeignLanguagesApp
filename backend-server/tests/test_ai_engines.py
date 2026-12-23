@@ -10,6 +10,7 @@ from app.ai.speech_pipeline import (
     _edit_ops_rate,
     _normalize_words,
     classify_gop_color,
+    compute_content_match,
 )
 from app.models.enums import SkillType
 
@@ -63,13 +64,58 @@ def test_gop_color_classification():
 
 
 def test_mock_speech_assessor_pcm_chunk():
+    import math
+    import struct
+
     assessor = MockSpeechAssessor()
     assessor.load()
-    partial = assessor.process_chunk(b"\x00" * 960, "I think this is great")
+    # Non-silent 440Hz PCM 16-bit 16kHz sine chunk (480 samples = 960 bytes)
+    sine_chunk = b"".join(
+        struct.pack("<h", int(12000 * math.sin(2.0 * math.pi * 440.0 * i / 16000.0)))
+        for i in range(480)
+    )
+    partial = assessor.process_chunk(sine_chunk, "I think this is great")
     assert partial is not None
-    result = assessor.assess_utterance(b"\x00" * 1920, "think", "θ ɪ ŋ k")
+    result = assessor.assess_utterance(sine_chunk * 2, "think", "θ ɪ ŋ k")
     assert result.phonemes[0].color == "RED"
     assert result.phonemes[0].is_error is True
+    assert result.overall > 0.0
+
+
+def test_mock_speech_assessor_silence_returns_zero():
+    assessor = MockSpeechAssessor()
+    assessor.load()
+    result = assessor.assess_utterance(b"\x00" * 9600, "I think this weather is wonderful.", "/aɪ θɪŋk/")
+    assert result.overall == 0.0
+    assert result.accuracy == 0.0
+    assert result.completeness == 0.0
+    assert result.fluency == 0.0
+    assert result.prosody == 0.0
+    assert result.transcript == ""
+    assert result.phonemes == []
+    assert result.feedback_note is not None
+
+
+def test_speech_content_match_calibration():
+    good_score, good_matched = compute_content_match(
+        ["i", "think", "this", "weather", "is", "wonderful"],
+        ["i", "think", "this", "weather", "is", "wonderful"],
+        whisper_wer=0.0,
+        ph_seq_match=0.92,
+        non_blank_ratio=0.45,
+    )
+    assert good_score >= 0.90
+    assert len(good_matched) == 6
+
+    wrong_score, wrong_matched = compute_content_match(
+        ["i", "think", "this", "weather", "is", "wonderful"],
+        ["banana", "elephant", "computer", "mountain"],
+        whisper_wer=1.0,
+        ph_seq_match=0.08,
+        non_blank_ratio=0.40,
+    )
+    assert wrong_score < 0.20
+    assert len(wrong_matched) == 0
 
 
 def test_rapidfuzz_90_percent_threshold():

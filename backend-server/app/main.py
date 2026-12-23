@@ -8,13 +8,15 @@ from app.ai.factory import ai_registry
 from app.api.v1.router import api_router
 from app.api.v1.speech_ws import router as speech_ws_router
 from app.core.config import get_settings
+from app.core.migrations import run_startup_migrations
 
 logging.basicConfig(level=logging.INFO)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Load Speech AI engine once on startup; NLP runs on Celery worker."""
+    """Run idempotent schema migrations and load Speech AI engine once on startup."""
+    await run_startup_migrations()
     ai_registry.init_engines(load_speech=True, load_nlp=False)
     yield
     ai_registry.reset()

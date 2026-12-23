@@ -7,6 +7,7 @@ from app.core.deps import get_current_user
 from app.models.enums import SubmissionStatus
 from app.models.models import Assignment, Submission, User
 from app.schemas.assignment import SubmissionAcceptedResponse, SubmissionCreate, SubmissionOut
+from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
 from app.workers.tasks import grade_submission_task
 
 router = APIRouter(tags=["Submissions"])
@@ -55,7 +56,10 @@ async def get_my_submissions(
     """Return submissions belonging to the authenticated learner."""
     res = await db.execute(
         select(Submission)
-        .where(Submission.user_id == current_user.user_id)
+        .where(
+            Submission.user_id == current_user.user_id,
+            Submission.assignment_id != PLACEMENT_ASSIGNMENT_ID,
+        )
         .order_by(Submission.submitted_at.desc())
     )
     return list(res.scalars().all())

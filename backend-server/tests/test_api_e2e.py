@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import math
+import struct
 import uuid
 
 import pytest
@@ -9,14 +11,26 @@ from app.models.enums import UserRole
 from app.models.models import LearningItem, User
 
 
+def _sine_pcm_chunk_30ms() -> bytes:
+    return b"".join(
+        struct.pack("<h", int(12000 * math.sin(2.0 * math.pi * 440.0 * i / 16000.0)))
+        for i in range(480)
+    )
+
+
 async def _seed_user(session_maker, email: str, role: UserRole, password: str = "Secret123!") -> User:
     async with session_maker() as db:
+        uname = email.split("@", 1)[0].lower()
         user = User(
+            username=uname,
             email=email,
             password_hash=hash_password(password),
             full_name=f"Test {role.value}",
             role=role,
             current_level="B1",
+            target_level="B2",
+            occupation="STUDENT",
+            learning_goal="IELTS_TOEIC",
             is_active=True,
         )
         db.add(user)
@@ -39,8 +53,8 @@ async def _seed_learning_item(session_maker, text: str = "I think this is great"
         return item
 
 
-async def _login(client: AsyncClient, email: str, password: str = "Secret123!") -> dict:
-    resp = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
+async def _login(client: AsyncClient, identifier: str, password: str = "Secret123!") -> dict:
+    resp = await client.post("/api/v1/auth/login", json={"username": identifier, "password": password})
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -50,6 +64,7 @@ async def test_auth_register_login_fcm_and_rbac(client: AsyncClient):
     reg = await client.post(
         "/api/v1/auth/register",
         json={
+            "username": "khang_dnc",
             "email": "learner1@dnc.edu.vn",
             "password": "Password123!",
             "full_name": "Nguyen Van A",
@@ -58,25 +73,73 @@ async def test_auth_register_login_fcm_and_rbac(client: AsyncClient):
     )
     assert reg.status_code == 201
     assert reg.json()["role"] == "LEARNER"
+    assert reg.json()["username"] == "khang_dnc"
 
-    # Duplicate email returns 409
-    dup = await client.post(
+    # Duplicate username returns 409
+    dup_user = await client.post(
         "/api/v1/auth/register",
         json={
+            "username": "khang_dnc",
+            "email": "other@dnc.edu.vn",
+            "password": "Password123!",
+            "full_name": "Dup User",
+        },
+    )
+    assert dup_user.status_code == 409
+
+    # Duplicate email returns 409
+    dup_email = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "another_user",
             "email": "learner1@dnc.edu.vn",
             "password": "Password123!",
             "full_name": "Duplicate",
         },
     )
-    assert dup.status_code == 409
+    assert dup_email.status_code == 409
 
-    login_data = await _login(client, "learner1@dnc.edu.vn", "Password123!")
+    # Login by username (primary)
+    login_data = await _login(client, "khang_dnc", "Password123!")
     token = login_data["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
+
+    # Login by email (fallback) also succeeds
+    login_email = await _login(client, "learner1@dnc.edu.vn", "Password123!")
+    assert login_email["user"]["username"] == "khang_dnc"
 
     me_resp = await client.get("/api/v1/auth/me", headers=headers)
     assert me_resp.status_code == 200
     assert me_resp.json()["email"] == "learner1@dnc.edu.vn"
+    assert me_resp.json()["username"] == "khang_dnc"
+
+    # Update profile with birth_date (auto-age) & multi-select target_levels / learning_goals
+    prof_resp = await client.put(
+        "/api/v1/users/profile",
+        headers=headers,
+        json={
+            "full_name": "Nguyen Van An",
+            "birth_date": "2005-06-15",
+            "gender": "MALE",
+            "occupation": "STUDENT",
+            "target_levels": ["B2", "C1"],
+            "learning_goals": ["IELTS_TOEIC", "COMMUNICATION"],
+        },
+    )
+    assert prof_resp.status_code == 200
+    assert prof_resp.json()["occupation"] == "STUDENT"
+    assert prof_resp.json()["birth_date"] == "2005-06-15"
+    assert prof_resp.json()["age"] == 21
+    assert prof_resp.json()["target_levels"] == ["B2", "C1"]
+    assert prof_resp.json()["learning_goals"] == ["IELTS_TOEIC", "COMMUNICATION"]
+
+    rec_resp = await client.get("/api/v1/users/recommendations", headers=headers)
+    assert rec_resp.status_code == 200
+    assert rec_resp.json()["current_level"] == "A2"
+    assert rec_resp.json()["target_levels"] == ["B2", "C1"]
+    assert rec_resp.json()["learning_goals"] == ["IELTS_TOEIC", "COMMUNICATION"]
+    assert rec_resp.json()["target_gap_steps"] == 3
+    assert "ai_roadmap_summary" in rec_resp.json()
 
     fcm_resp = await client.put(
         "/api/v1/users/fcm-token",
@@ -348,8 +411,8 @@ async def test_speech_websocket_realtime(test_env, sync_test_client):
     assert login.status_code == 200
     token = login.json()["access_token"]
 
-    # Stream 30ms silent PCM chunks (960 bytes each) + END_OF_STREAM
-    chunk_30ms = b"\x00" * 960
+    # Stream active 30ms PCM sine chunks (960 bytes each) + END_OF_STREAM
+    chunk_30ms = _sine_pcm_chunk_30ms()
     with sync_test_client.websocket_connect(f"/ws/v1/speech/assess/{item.item_id}?token={token}") as ws:
         ws.send_bytes(chunk_30ms)
         partial_msg = ws.receive_json()
@@ -362,9 +425,24 @@ async def test_speech_websocket_realtime(test_env, sync_test_client):
         assert final_msg["type"] == "final"
         assert "scores" in final_msg
         assert final_msg["scores"]["overall"] > 0
+        assert "transcript" in final_msg
+        assert "feedback_note" in final_msg
         colors = {p["color"] for p in final_msg["phonemes"]}
         assert {"GREEN", "YELLOW", "RED"}.issubset(colors)
         assert final_msg["next_due_date"] is not None
+
+    # Stream pure silence -> MUST return 0.0 score
+    silent_chunk = b"\x00" * 960
+    with sync_test_client.websocket_connect(f"/ws/v1/speech/assess/{item.item_id}?token={token}") as ws:
+        ws.send_bytes(silent_chunk)
+        _ = ws.receive_json()
+        ws.send_bytes(silent_chunk)
+        ws.send_json({"action": "END_OF_STREAM"})
+        final_silent = ws.receive_json()
+        assert final_silent["type"] == "final"
+        assert final_silent["scores"]["overall"] == 0.0
+        assert final_silent["scores"]["completeness"] == 0.0
+        assert final_silent["transcript"] == ""
 
 
 @pytest.mark.asyncio
@@ -393,7 +471,7 @@ async def test_speaking_assignment_websocket_creates_cograding_submission(client
     assert assign_resp.status_code == 201
     assign_id = assign_resp.json()["assignment_id"]
 
-    chunk_30ms = b"\x00" * 960
+    chunk_30ms = _sine_pcm_chunk_30ms()
     with sync_test_client.websocket_connect(f"/ws/v1/speech/assess-assignment/{assign_id}?token={lrn_token}") as ws:
         ws.send_bytes(chunk_30ms)
         partial_msg = ws.receive_json()

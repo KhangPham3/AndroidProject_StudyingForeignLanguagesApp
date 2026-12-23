@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # Security (must be overridden in .env for production)
     JWT_SECRET_KEY: str = "dev-insecure-secret-override-in-env"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200  # 30 days for mobile app sessions
 
     # AI Engine
     USE_MOCK_AI: bool = True

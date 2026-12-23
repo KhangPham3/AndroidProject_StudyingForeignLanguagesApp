@@ -19,6 +19,7 @@ from app.schemas.assignment import (
 from app.schemas.auth import UserAdminUpdateRequest, UserOut
 from app.schemas.study import LearningItemCreate, LearningItemOut, LearningItemUpdate
 from app.services.co_grading_service import approve_submission, compute_agreement_analytics
+from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
 
 router = APIRouter(prefix="/admin", tags=["Admin & Lecturer Co-Grading"])
 
@@ -143,7 +144,11 @@ async def list_submissions_queue(
     db: AsyncSession = Depends(get_db),
 ) -> list[Submission]:
     """List submissions filtered by status for lecturer/admin co-grading queue."""
-    stmt = select(Submission).order_by(Submission.submitted_at.desc())
+    stmt = (
+        select(Submission)
+        .where(Submission.assignment_id != PLACEMENT_ASSIGNMENT_ID)
+        .order_by(Submission.submitted_at.desc())
+    )
     if submission_status is not None:
         stmt = stmt.where(Submission.status == submission_status)
     res = await db.execute(stmt)

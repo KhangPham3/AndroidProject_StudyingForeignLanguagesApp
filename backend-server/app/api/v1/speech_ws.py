@@ -49,33 +49,54 @@ async def _stream_pcm_until_end(
     audio_buffer = bytearray()
     stream_state = assessor.create_stream_state()
     last_partial = ""
+    partial_task: asyncio.Task[str | None] | None = None
 
-    while True:
-        message = await websocket.receive()
-        if message["type"] == "websocket.disconnect":
-            return None
-
-        if message.get("bytes") is not None:
-            chunk = message["bytes"]
-            if len(audio_buffer) + len(chunk) <= MAX_PCM_BUFFER_BYTES:
-                audio_buffer.extend(chunk)
-            partial = await asyncio.to_thread(
-                assessor.process_chunk,
-                chunk,
-                expected_text,
-                stream_state,
-            )
-            if partial is not None and partial != last_partial:
-                last_partial = partial
-                await websocket.send_json({"type": "partial", "text": partial})
-
-        elif message.get("text") is not None:
+    async def _flush_partial_if_done() -> None:
+        nonlocal partial_task, last_partial
+        if partial_task is not None and partial_task.done():
             try:
-                ctrl = json.loads(message["text"])
-            except json.JSONDecodeError:
-                ctrl = {}
-            if ctrl.get("action") == "END_OF_STREAM":
-                return bytes(audio_buffer), last_partial
+                text = partial_task.result()
+            except Exception:
+                text = None
+            partial_task = None
+            if text and text != last_partial:
+                last_partial = text
+                await websocket.send_json({"type": "partial", "text": text})
+
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return None
+
+            if message.get("bytes") is not None:
+                chunk = message["bytes"]
+                if len(audio_buffer) + len(chunk) <= MAX_PCM_BUFFER_BYTES:
+                    audio_buffer.extend(chunk)
+                # Fast non-blocking energy/mock partial check
+                partial = assessor.process_chunk(chunk, expected_text, stream_state)
+                if partial is not None and partial != last_partial:
+                    last_partial = partial
+                    await websocket.send_json({"type": "partial", "text": partial})
+
+                await _flush_partial_if_done()
+                if partial_task is None:
+                    snapshot = assessor.should_run_partial(stream_state)
+                    if snapshot is not None:
+                        partial_task = asyncio.create_task(
+                            asyncio.to_thread(assessor.transcribe_partial, snapshot)
+                        )
+
+            elif message.get("text") is not None:
+                try:
+                    ctrl = json.loads(message["text"])
+                except json.JSONDecodeError:
+                    ctrl = {}
+                if ctrl.get("action") == "END_OF_STREAM":
+                    return bytes(audio_buffer), last_partial
+    finally:
+        if partial_task is not None and not partial_task.done():
+            partial_task.cancel()
 
 
 def _serialize_phonemes(result) -> list[dict]:
@@ -167,6 +188,8 @@ async def speech_assess_ws(
             {
                 "type": "final",
                 "assessment_id": str(assessment.assessment_id),
+                "transcript": result.transcript,
+                "feedback_note": result.feedback_note,
                 "scores": {
                     "accuracy": result.accuracy,
                     "fluency": result.fluency,
@@ -226,7 +249,8 @@ async def speech_assess_assignment_ws(
             "prosody": result.prosody,
             "overall": result.overall,
         }
-        transcript_answer = last_partial.strip() or f"[Voice Recording — {len(pcm_bytes)} bytes PCM 16kHz]"
+        actual_transcript = result.transcript.strip()
+        transcript_answer = actual_transcript or "[Không phát hiện giọng nói]"
 
         submission = Submission(
             user_id=user.user_id,
@@ -235,7 +259,8 @@ async def speech_assess_assignment_ws(
             ai_score=result.overall,
             ai_feedback={
                 "method": "speech_gop",
-                "transcript": last_partial.strip(),
+                "transcript": actual_transcript,
+                "feedback_note": result.feedback_note,
                 "expected_text": expected_text,
                 "scores": scores_dict,
                 "phonemes": [
@@ -288,6 +313,8 @@ async def speech_assess_assignment_ws(
                 "type": "final",
                 "submission_id": str(submission.submission_id),
                 "assessment_id": str(assessment.assessment_id),
+                "transcript": result.transcript,
+                "feedback_note": result.feedback_note,
                 "scores": scores_dict,
                 "phonemes": phoneme_dicts,
                 "next_due_date": None,

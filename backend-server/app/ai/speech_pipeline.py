@@ -1,17 +1,37 @@
-from concurrent.futures import ThreadPoolExecutor
 import difflib
 import logging
 import re
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from rapidfuzz import fuzz
 
 from app.ai.interfaces import ISpeechAssessor, PhonemeResult, SpeechAssessmentResult
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+SILENCE_HALLUCINATIONS: frozenset[str] = frozenset(
+    {
+        "thank you",
+        "thanks",
+        "thanks for watching",
+        "thank you for watching",
+        "you",
+        "bye",
+        "goodbye",
+        "okay",
+        "ok",
+        "hmm",
+        "uh",
+        "um",
+        "subtitles by the amara.org community",
+        "please subscribe",
+    }
+)
 
 FEATURE_NAMES_40: list[str] = [
     "gop_mean",
@@ -112,6 +132,75 @@ def classify_gop_color(gop_score: float) -> tuple[str, bool]:
     return "RED", True
 
 
+def measure_audio_activity(pcm_audio: bytes) -> tuple[np.ndarray, float, float, float]:
+    """Return (waveform_f32, rms, peak, active_frame_ratio) for PCM 16-bit 16kHz Mono bytes."""
+    usable = len(pcm_audio) - (len(pcm_audio) % 2)
+    if usable <= 0:
+        return np.empty(0, dtype=np.float32), 0.0, 0.0, 0.0
+    samples = np.frombuffer(pcm_audio[:usable], dtype=np.int16)
+    waveform = samples.astype(np.float32) / 32768.0
+    if waveform.size == 0:
+        return waveform, 0.0, 0.0, 0.0
+    rms = float(np.sqrt(np.mean(waveform ** 2)))
+    peak = float(np.max(np.abs(waveform)))
+    frame_len = 320  # 20ms at 16kHz
+    n_frames = waveform.size // frame_len
+    if n_frames > 0:
+        chunks = waveform[: n_frames * frame_len].reshape(n_frames, frame_len)
+        frame_rms = np.sqrt(np.mean(chunks ** 2, axis=1))
+        active_ratio = float(np.mean(frame_rms >= 0.012))
+    else:
+        active_ratio = 1.0 if rms >= 0.012 else 0.0
+    return waveform, rms, peak, active_ratio
+
+
+def compute_content_match(
+    ref_words: list[str],
+    hyp_words: list[str],
+    whisper_wer: float,
+    ph_seq_match: float,
+    non_blank_ratio: float,
+) -> tuple[float, set[str]]:
+    """Compute fuzzy word recall + combined content match score and set of matched reference words."""
+    matched_ref: set[str] = set()
+    if ref_words and hyp_words:
+        for rw in ref_words:
+            if any(fuzz.ratio(rw, hw) >= 75.0 for hw in hyp_words):
+                matched_ref.add(rw)
+        word_recall = len(matched_ref) / max(1, len(ref_words))
+        word_match_score = 0.60 * word_recall + 0.40 * (1.0 - min(1.0, whisper_wer))
+        content_match = max(word_match_score, 0.70 * ph_seq_match)
+    elif non_blank_ratio >= 0.08:
+        content_match = 0.50 * ph_seq_match
+    else:
+        content_match = 0.0
+    return float(max(0.0, min(1.0, content_match))), matched_ref
+
+
+def _empty_speech_result(note: str) -> SpeechAssessmentResult:
+    return SpeechAssessmentResult(
+        transcript="",
+        accuracy=0.0,
+        fluency=0.0,
+        completeness=0.0,
+        prosody=0.0,
+        overall=0.0,
+        phonemes=[],
+        feedback_note=note,
+    )
+
+
+def _is_hallucinated_transcript(text: str, expected_text: str, speech_dur_sec: float) -> bool:
+    cleaned = re.sub(r"[^a-z\s]", "", text.lower()).strip()
+    if not cleaned:
+        return True
+    if cleaned in SILENCE_HALLUCINATIONS:
+        exp_clean = re.sub(r"[^a-z\s]", "", expected_text.lower()).strip()
+        if cleaned not in exp_clean and speech_dur_sec < 0.75:
+            return True
+    return False
+
+
 class MockSpeechAssessor(ISpeechAssessor):
     """Fast deterministic speech assessor for dev/testing without GPU weights."""
 
@@ -137,12 +226,12 @@ class MockSpeechAssessor(ISpeechAssessor):
         expected_text: str,
         ipa_transcription: str,
     ) -> SpeechAssessmentResult:
+        waveform, rms, peak, _ = measure_audio_activity(pcm_audio)
+        if waveform.size < 400 or (rms < 0.004 and peak < 0.015):
+            return _empty_speech_result("Không phát hiện giọng nói. Vui lòng nói gần micro hơn.")
+
         words = expected_text.strip().split() or ["hello"]
         ipa_tokens = [tok for tok in ipa_transcription.strip("/ ").split() if tok]
-
-        if len(pcm_audio) >= 2:
-            samples = np.frombuffer(pcm_audio[: len(pcm_audio) - (len(pcm_audio) % 2)], dtype=np.int16)
-            _ = float(np.sqrt(np.mean(samples.astype(np.float32) ** 2))) if samples.size else 0.0
 
         phonemes: list[PhonemeResult] = []
         cursor = 0.08
@@ -190,6 +279,7 @@ class MockSpeechAssessor(ISpeechAssessor):
             prosody=prosody,
             overall=overall,
             phonemes=phonemes,
+            feedback_note="Đã phân tích phát âm mẫu (Mock AI).",
         )
 
 
@@ -319,41 +409,90 @@ class RealSpeechAssessor(ISpeechAssessor):
         expected_text: str,
         stream_state: dict[str, Any] | None = None,
     ) -> str | None:
+        """Non-blocking O(1) acoustic energy check; Whisper runs asynchronously via transcribe_partial."""
         if len(pcm_chunk) < 2:
             return None
         state = stream_state if stream_state is not None else self.create_stream_state()
         pcm_buf: bytearray = state.setdefault("pcm", bytearray())
         pcm_buf.extend(pcm_chunk)
 
-        samples = np.frombuffer(pcm_chunk[: len(pcm_chunk) - (len(pcm_chunk) % 2)], dtype=np.int16)
+        usable = len(pcm_chunk) - (len(pcm_chunk) % 2)
+        samples = np.frombuffer(pcm_chunk[:usable], dtype=np.int16)
         samples_f32 = samples.astype(np.float32) / 32768.0
-        if float(np.sqrt(np.mean(samples_f32 ** 2))) >= 0.012:
+        chunk_rms = float(np.sqrt(np.mean(samples_f32 ** 2))) if samples_f32.size else 0.0
+        if chunk_rms >= 0.012:
             state["speech_frames"] = int(state.get("speech_frames", 0)) + 1
-
-        # Emit partial transcript every ~0.8s (25,600 bytes) when active speech is detected
-        last_bytes = int(state.get("last_partial_bytes", 0))
-        if self._whisper is not None and len(pcm_buf) - last_bytes >= 25_600 and state.get("speech_frames", 0) >= 3:
-            state["last_partial_bytes"] = len(pcm_buf)
-            full_samples = np.frombuffer(bytes(pcm_buf[: len(pcm_buf) - (len(pcm_buf) % 2)]), dtype=np.int16)
-            waveform = full_samples.astype(np.float32) / 32768.0
-            if self._is_speech_window(waveform[-512:] if waveform.size >= 512 else waveform):
-                segments, _ = self._whisper.transcribe(waveform, language="en", beam_size=1, vad_filter=False)
-                partial_text = " ".join(seg.text.strip() for seg in segments).strip()
-                if partial_text:
-                    return partial_text
+            state["active_rms_frames"] = int(state.get("active_rms_frames", 0)) + 1
         return None
 
-    def _trim_with_vad(self, waveform: np.ndarray) -> np.ndarray:
+    def should_run_partial(self, stream_state: dict[str, Any]) -> bytes | None:
+        """Trigger a background partial ASR snapshot at most once per ~1.0s when active speech exists."""
+        if self._whisper is None:
+            return None
+        pcm_buf: bytearray = stream_state.get("pcm", bytearray())
+        last_bytes = int(stream_state.get("last_partial_bytes", 0))
+        if len(pcm_buf) - last_bytes >= 32_000 and int(stream_state.get("speech_frames", 0)) >= 5:
+            stream_state["last_partial_bytes"] = len(pcm_buf)
+            # Only send the latest ~4 seconds (128,000 bytes) to keep partial ASR fast on CPU
+            window = bytes(pcm_buf[-128_000:])
+            return window
+        return None
+
+    def transcribe_partial(self, pcm_snapshot: bytes) -> str | None:
+        if self._whisper is None or len(pcm_snapshot) < 6400:
+            return None
+        waveform, rms, peak, _ = measure_audio_activity(pcm_snapshot)
+        if rms < 0.008 or peak < 0.03:
+            return None
+        segments, _ = self._whisper.transcribe(
+            waveform,
+            language="en",
+            beam_size=1,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            without_timestamps=True,
+        )
+        valid = [
+            seg.text.strip()
+            for seg in segments
+            if getattr(seg, "no_speech_prob", 0.0) < 0.72 and getattr(seg, "avg_logprob", -0.5) > -1.45
+        ]
+        partial_text = " ".join(valid).strip()
+        return partial_text or None
+
+    def _detect_speech_segments(self, waveform: np.ndarray) -> tuple[np.ndarray, float]:
+        """Run Silero VAD to trim silence and return (trimmed_waveform, total_speech_seconds)."""
         import torch
 
         if self._vad_model is not None and self._get_speech_timestamps is not None and waveform.size >= 512:
-            ts = self._get_speech_timestamps(torch.from_numpy(waveform), self._vad_model, sampling_rate=16000)
-            if ts:
-                start = max(0, int(ts[0]["start"]) - 800)
-                end = min(waveform.size, int(ts[-1]["end"]) + 800)
-                if end > start:
-                    return waveform[start:end]
-        return waveform
+            ts = self._get_speech_timestamps(
+                torch.from_numpy(waveform),
+                self._vad_model,
+                sampling_rate=16000,
+                threshold=0.45,
+                min_speech_duration_ms=180,
+            )
+            if not ts:
+                return np.empty(0, dtype=np.float32), 0.0
+            total_speech_samples = sum(max(0, int(seg["end"]) - int(seg["start"])) for seg in ts)
+            start = max(0, int(ts[0]["start"]) - 800)
+            end = min(waveform.size, int(ts[-1]["end"]) + 800)
+            trimmed = waveform[start:end] if end > start else np.empty(0, dtype=np.float32)
+            return trimmed, total_speech_samples / 16000.0
+        # Energy-based fallback when Silero VAD isn't loaded
+        frame_len = 320
+        n_frames = waveform.size // frame_len
+        if n_frames == 0:
+            return np.empty(0, dtype=np.float32), 0.0
+        chunks = waveform[: n_frames * frame_len].reshape(n_frames, frame_len)
+        frame_rms = np.sqrt(np.mean(chunks ** 2, axis=1))
+        active = np.where(frame_rms >= 0.012)[0]
+        if active.size == 0:
+            return np.empty(0, dtype=np.float32), 0.0
+        speech_dur = float(active.size * frame_len) / 16000.0
+        start = max(0, int(active[0]) * frame_len - 800)
+        end = min(waveform.size, int(active[-1] + 1) * frame_len + 800)
+        return waveform[start:end], speech_dur
 
     def _word_to_phonemes(self, word: str, fallback_ipa: str) -> list[str]:
         clean = re.sub(r"[^A-Za-z']", "", word).strip().lower()
@@ -398,20 +537,14 @@ class RealSpeechAssessor(ISpeechAssessor):
         if self._whisper is None or self._wav2vec_model is None or self._wav2vec_processor is None:
             raise RuntimeError("Speech models are not loaded. Ensure FastAPI lifespan initialized AI engines.")
 
-        samples = np.frombuffer(pcm_audio[: len(pcm_audio) - (len(pcm_audio) % 2)], dtype=np.int16)
-        waveform = samples.astype(np.float32) / 32768.0
-        if waveform.size < 400:
-            return SpeechAssessmentResult(
-                transcript="",
-                accuracy=0.0,
-                fluency=0.0,
-                completeness=0.0,
-                prosody=0.0,
-                overall=0.0,
-                phonemes=[],
-            )
+        waveform, rms, peak, _ = measure_audio_activity(pcm_audio)
+        if waveform.size < 3200 or rms < 0.006 or peak < 0.025:
+            return _empty_speech_result("Không phát hiện giọng nói. Vui lòng nói rõ gần micro hơn.")
 
-        trimmed = self._trim_with_vad(waveform)
+        # Fast Silero VAD silence gate (<20ms) — never waste CPU on Whisper/Wav2Vec2 for silence
+        trimmed, speech_dur_sec = self._detect_speech_segments(waveform)
+        if trimmed.size < 1600 or speech_dur_sec < 0.20:
+            return _empty_speech_result("Không phát hiện giọng nói. Vui lòng thử lại và nói rõ hơn.")
 
         def _run_whisper() -> list[Any]:
             segs, _ = self._whisper.transcribe(
@@ -432,8 +565,16 @@ class RealSpeechAssessor(ISpeechAssessor):
 
         whisper_fut = self._executor.submit(_run_whisper)
         log_probs_t = _run_wav2vec()
-        seg_list = whisper_fut.result()
+        raw_seg_list = whisper_fut.result()
+        seg_list = [
+            s
+            for s in raw_seg_list
+            if getattr(s, "no_speech_prob", 0.0) < 0.72 and getattr(s, "avg_logprob", -0.5) > -1.45
+        ]
         transcript = " ".join(seg.text.strip() for seg in seg_list).strip()
+        if transcript and _is_hallucinated_transcript(transcript, expected_text, speech_dur_sec):
+            transcript = ""
+            seg_list = []
 
         log_probs = log_probs_t.numpy()
         num_frames, vocab_size = log_probs.shape
@@ -528,6 +669,11 @@ class RealSpeechAssessor(ISpeechAssessor):
                             else lpp
                         )
                         raw_gop = lpp - best_other
+                        blank_prob = float(np.mean(np.exp(seg[:, self._blank_id])))
+                        is_blank_dominated = blank_prob > 0.75 or lpp < -3.5
+                        if is_blank_dominated:
+                            raw_gop = min(raw_gop, lpp, -3.6)
+
                         raw_gops.append(raw_gop)
                         lpps.append(lpp)
                         align_probs.append(float(sp.score))
@@ -539,7 +685,7 @@ class RealSpeechAssessor(ISpeechAssessor):
                         seg_no_blank = seg.copy()
                         seg_no_blank[:, self._blank_id] = -1e9
                         pred_id = int(np.argmax(np.mean(seg_no_blank, axis=0)))
-                        actual_ph = self._id_to_token.get(pred_id, expected_ph)
+                        actual_ph = "∅" if is_blank_dominated else self._id_to_token.get(pred_id, expected_ph)
                         color, is_error = classify_gop_color(gop)
                         clean_word = word.strip(".,!?;:\"'") or word
                         phonemes.append(
@@ -563,14 +709,21 @@ class RealSpeechAssessor(ISpeechAssessor):
                 ph_durs = []
                 gaps = []
 
-        # Uniform fallback if CTC alignment skipped or mismatched
+        # Blank-aware uniform fallback if CTC alignment skipped or mismatched
+        global_non_blank_ratio = (
+            float(np.mean(np.argmax(log_probs, axis=-1) != self._blank_id)) if log_probs.size else 0.0
+        )
         if not phonemes:
             frames_per_word = max(1, num_frames // len(words))
             for idx, word in enumerate(words):
                 start_f = idx * frames_per_word
                 end_f = min(num_frames, (idx + 1) * frames_per_word)
-                seg_probs = log_probs[start_f:end_f]
-                mean_max_logprob = float(np.mean(np.max(seg_probs, axis=-1))) if seg_probs.size else -1.5
+                seg_probs = log_probs[start_f:end_f].copy()
+                if seg_probs.size and global_non_blank_ratio >= 0.08:
+                    seg_probs[:, self._blank_id] = -1e9
+                    mean_max_logprob = float(np.mean(np.max(seg_probs, axis=-1)))
+                else:
+                    mean_max_logprob = -5.0
                 gop = round(mean_max_logprob, 3)
                 color, is_error = classify_gop_color(gop)
                 expected_ph = ipa_words[idx] if idx < len(ipa_words) else word.lower()
@@ -579,7 +732,7 @@ class RealSpeechAssessor(ISpeechAssessor):
                     PhonemeResult(
                         word=clean_word,
                         expected=expected_ph,
-                        actual=expected_ph if not is_error else "?",
+                        actual=expected_ph if not is_error else "∅",
                         gop=gop,
                         start_ts=round(start_f * frame_duration, 2),
                         end_ts=round(end_f * frame_duration, 2),
@@ -645,6 +798,18 @@ class RealSpeechAssessor(ISpeechAssessor):
         )
         whisper_completeness = min(2.0, len(hyp_words) / word_count)
 
+        # Regime 0: No intelligible English speech detected
+        if not hyp_words and non_blank_ratio < 0.06:
+            return _empty_speech_result("Không nhận diện được lời nói tiếng Anh rõ ràng. Vui lòng nói lại.")
+
+        content_match, matched_ref_words = compute_content_match(
+            ref_words=ref_words,
+            hyp_words=hyp_words,
+            whisper_wer=whisper_wer,
+            ph_seq_match=ph_seq_match,
+            non_blank_ratio=non_blank_ratio,
+        )
+
         feats_40 = np.nan_to_num(
             np.asarray(
                 [
@@ -702,7 +867,8 @@ class RealSpeechAssessor(ISpeechAssessor):
                 1,
             )
         )
-        rate_score = float(max(0.2, min(1.0, 1.0 - abs(phonemes_per_sec - 11.5) / 14.0)))
+        rate_floor = 0.0 if completeness < 20.0 else 0.2
+        rate_score = float(max(rate_floor, min(1.0, 1.0 - abs(phonemes_per_sec - 11.5) / 14.0)))
         fluency = round(
             float(
                 max(
@@ -724,6 +890,8 @@ class RealSpeechAssessor(ISpeechAssessor):
             1,
         )
 
+        # Compute base LightGBM score for valid attempts
+        formula_overall = 0.45 * accuracy + 0.25 * fluency + 0.15 * completeness + 0.15 * prosody
         if self._gop_regressor is not None:
             booster = getattr(self._gop_regressor, "booster_", self._gop_regressor)
             n_feat = (
@@ -735,7 +903,7 @@ class RealSpeechAssessor(ISpeechAssessor):
             is_trivial_tree = n_trees <= 1
 
             if is_trivial_tree:
-                overall = round(0.45 * accuracy + 0.25 * fluency + 0.15 * completeness + 0.15 * prosody, 1)
+                lgbm_pred = formula_overall
             else:
                 if n_feat == 40:
                     feat = [feats_40]
@@ -748,16 +916,52 @@ class RealSpeechAssessor(ISpeechAssessor):
                 pred = float(self._gop_regressor.predict(feat)[0])
                 if pred <= 10.5:
                     pred *= 10.0  # Scale SpeechOcean762 0..10 target to 0..100
-                overall = round(max(0.0, min(100.0, pred)), 1)
+                lgbm_pred = max(0.0, min(100.0, pred))
         else:
-            overall = round(0.45 * accuracy + 0.25 * fluency + 0.15 * completeness + 0.15 * prosody, 1)
+            lgbm_pred = formula_overall
 
+        # Content-Match Calibration Gate: prevent LightGBM floor from inflating wrong/unrelated speech
+        feedback_note: str | None = None
+        if content_match < 0.20:
+            # Regime 1: Wrong / unrelated speech -> 0..15 points, mark unmatched phonemes RED
+            for p in phonemes:
+                pw = re.sub(r"[^a-z']", "", p.word.lower())
+                if pw not in matched_ref_words:
+                    p.color = "RED"
+                    p.is_error = True
+                    p.gop = round(min(p.gop, -3.5), 3)
+                    p.actual = "≠"
+            completeness = round(content_match * 100.0, 1)
+            accuracy = round(min(accuracy, content_match * 85.0), 1)
+            fluency = round(min(fluency, content_match * 70.0), 1)
+            prosody = round(min(prosody, content_match * 70.0), 1)
+            overall = round(min(15.0, content_match * 75.0), 1)
+            feedback_note = "Nội dung nói chưa khớp với câu mẫu. Hãy đọc đúng câu hiển thị."
+        elif content_match < 0.55:
+            # Regime 2: Partial / heavily mispronounced -> smoothly scale 15..52 points
+            scale = 0.20 + 0.80 * ((content_match - 0.20) / 0.35)
+            accuracy = round(max(0.0, min(100.0, accuracy * scale)), 1)
+            fluency = round(max(0.0, min(100.0, fluency * scale)), 1)
+            prosody = round(max(0.0, min(100.0, prosody * scale)), 1)
+            completeness = round(min(completeness, max(15.0, content_match * 100.0)), 1)
+            overall = round(max(15.0, min(52.0, lgbm_pred * scale)), 1)
+            feedback_note = "Bạn mới đọc khớp một phần câu mẫu. Hãy đọc chậm và đủ từ hơn."
+        else:
+            # Regime 3: Valid attempt -> full calibrated LightGBM score anchored by completeness
+            anchor = 0.45 + 0.55 * min(1.0, max(completeness, content_match * 100.0) / 80.0)
+            overall = round(max(0.0, min(100.0, lgbm_pred * anchor)), 1)
+            feedback_note = (
+                "Phát âm rất tốt!" if overall >= 85.0 else "Đã chấm điểm phát âm chi tiết. Chạm vào từng âm vị để sửa."
+            )
+
+        # Never fabricate expected_text when Whisper returned empty transcript
         return SpeechAssessmentResult(
-            transcript=transcript or expected_text,
+            transcript=transcript,
             accuracy=accuracy,
             fluency=fluency,
             completeness=completeness,
             prosody=prosody,
             overall=overall,
             phonemes=phonemes,
+            feedback_note=feedback_note,
         )

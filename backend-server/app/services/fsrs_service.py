@@ -6,13 +6,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.factory import ai_registry
 from app.ai.fsrs_engine import DEFAULT_FSRS_V6_WEIGHTS
-from app.models.models import LearningItem, ReviewLog, UserMemoryState
+from app.models.models import LearningItem, ReviewLog, User, UserMemoryState
 from app.schemas.study import DailyPlanItemOut, LearningItemOut, MemoryStateOut, ReviewResponse
+from app.services.placement_service import (
+    CEFR_ORDER,
+    GOAL_TOPIC_MAP,
+    OCCUPATION_TOPIC_MAP,
+    compute_bridge_levels,
+    parse_multi_values,
+)
 
 
 async def get_daily_plan(db: AsyncSession, user_id: uuid.UUID) -> list[DailyPlanItemOut]:
-    """Return learning items that are due (due_date <= NOW()) or unseen by the learner."""
+    """Return due FSRS cards first, followed by unseen items ranked by user profile."""
     now = datetime.now(timezone.utc)
+
+    user_res = await db.execute(select(User).where(User.user_id == user_id))
+    user = user_res.scalar_one_or_none()
+    current_lvl = (user.current_level if user and user.current_level else "A1").upper()
+    target_lvl = (user.target_level if user and user.target_level else "B2").upper()
+    bridge_levels, _ = compute_bridge_levels(current_lvl, target_lvl)
+    occ = (user.occupation or "").upper() if user else ""
+    goals = parse_multi_values(user.learning_goal) if user else []
+    preferred_topics = set(OCCUPATION_TOPIC_MAP.get(occ, set()))
+    for g in goals:
+        preferred_topics |= GOAL_TOPIC_MAP.get(g, set())
+    user_age = user.age if user else None
 
     items_result = await db.execute(select(LearningItem).order_by(LearningItem.created_at.asc()))
     items = list(items_result.scalars().all())
@@ -22,14 +41,36 @@ async def get_daily_plan(db: AsyncSession, user_id: uuid.UUID) -> list[DailyPlan
     )
     states_by_item = {state.item_id: state for state in states_result.scalars().all()}
 
-    plan: list[DailyPlanItemOut] = []
+    due_entries: list[tuple[datetime, DailyPlanItemOut]] = []
+    unseen_entries: list[tuple[int, int, int, str, DailyPlanItemOut]] = []
+
     for item in items:
         state = states_by_item.get(item.item_id)
         if state is None:
-            plan.append(
-                DailyPlanItemOut(
-                    item=LearningItemOut.model_validate(item),
-                    memory_state=None,
+            lvl = (item.difficulty_level or "A1").upper()
+            topic = (item.topic_tag or "").lower()
+            if lvl in bridge_levels:
+                lvl_rank = 0 if lvl == current_lvl else 1
+            else:
+                cur_i = CEFR_ORDER.index(current_lvl) if current_lvl in CEFR_ORDER else 0
+                item_i = CEFR_ORDER.index(lvl) if lvl in CEFR_ORDER else 0
+                lvl_rank = 2 + abs(item_i - cur_i)
+            age_penalty = (
+                1
+                if (user_age is not None and user_age <= 17 and topic in ("methodology", "neuroscience", "academia"))
+                else 0
+            )
+            topic_rank = 0 if topic in preferred_topics else 1
+            unseen_entries.append(
+                (
+                    age_penalty,
+                    lvl_rank,
+                    topic_rank,
+                    str(item.item_id),
+                    DailyPlanItemOut(
+                        item=LearningItemOut.model_validate(item),
+                        memory_state=None,
+                    ),
                 )
             )
             continue
@@ -38,13 +79,19 @@ async def get_daily_plan(db: AsyncSession, user_id: uuid.UUID) -> list[DailyPlan
         if due.tzinfo is None:
             due = due.replace(tzinfo=timezone.utc)
         if due <= now:
-            plan.append(
-                DailyPlanItemOut(
-                    item=LearningItemOut.model_validate(item),
-                    memory_state=MemoryStateOut.model_validate(state),
+            due_entries.append(
+                (
+                    due,
+                    DailyPlanItemOut(
+                        item=LearningItemOut.model_validate(item),
+                        memory_state=MemoryStateOut.model_validate(state),
+                    ),
                 )
             )
-    return plan
+
+    due_entries.sort(key=lambda x: x[0])
+    unseen_entries.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
+    return [entry for _, entry in due_entries] + [entry for *_, entry in unseen_entries]
 
 
 async def record_review(

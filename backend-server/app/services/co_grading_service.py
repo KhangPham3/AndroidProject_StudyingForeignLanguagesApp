@@ -9,6 +9,7 @@ from app.models.enums import SubmissionStatus
 from app.models.models import Assignment, Submission, User
 from app.schemas.assignment import AgreementAnalyticsOut
 from app.services.fcm_service import send_grade_approved_notification
+from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
 
 
 async def approve_submission(
@@ -61,7 +62,10 @@ async def compute_agreement_analytics(
 ) -> AgreementAnalyticsOut:
     """Compute AI vs Lecturer MAE, signed bias, and agreement rate (>= 85% target)."""
     res = await db.execute(
-        select(Submission).where(Submission.status == SubmissionStatus.ADMIN_APPROVED)
+        select(Submission).where(
+            Submission.status == SubmissionStatus.ADMIN_APPROVED,
+            Submission.assignment_id != PLACEMENT_ASSIGNMENT_ID,
+        )
     )
     approved = list(res.scalars().all())
     if not approved:

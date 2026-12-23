@@ -1,34 +1,121 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.models.enums import UserRole
+from app.schemas.assignment import AssignmentOut
+
+
+def compute_age_from_birth_date(birth_date: date | None) -> int | None:
+    if birth_date is None:
+        return None
+    today = date.today()
+    years = today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+    return years
+
+
+def parse_csv_codes(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    result: list[str] = []
+    for part in raw.split(","):
+        cleaned = part.strip().upper()
+        if cleaned and cleaned not in result:
+            result.append(cleaned)
+    return result
 
 
 class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     email: EmailStr
     password: str = Field(min_length=6, max_length=128)
     full_name: str = Field(min_length=1, max_length=255)
     current_level: str = Field(default="A1", max_length=50)
+    birth_date: date | None = None
+    age: int | None = Field(default=None, ge=6, le=120)
+    gender: str | None = Field(default=None, max_length=20)
+    occupation: str | None = Field(default=None, max_length=50)
+    target_level: str = Field(default="B2", max_length=100)
+    learning_goal: str | None = Field(default=None, max_length=255)
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str
+    username: str | None = Field(default=None, min_length=1, max_length=255)
+    email: str | None = Field(default=None, min_length=1, max_length=255)
+    password: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_identifier(self) -> "LoginRequest":
+        ident = (self.username or self.email or "").strip()
+        if not ident:
+            raise ValueError("Vui lòng nhập tên đăng nhập hoặc email.")
+        return self
+
+    @property
+    def login_identifier(self) -> str:
+        return (self.username or self.email or "").strip().lower()
+
+
+class UserProfileUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=255)
+    birth_date: date | None = None
+    age: int | None = Field(default=None, ge=6, le=120)
+    gender: str | None = Field(default=None, max_length=20)
+    occupation: str | None = Field(default=None, max_length=50)
+    target_level: str | None = Field(default=None, max_length=100)
+    target_levels: list[str] | None = None
+    learning_goal: str | None = Field(default=None, max_length=255)
+    learning_goals: list[str] | None = None
 
 
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     user_id: UUID
+    username: str
     email: str
     full_name: str
+    birth_date: date | None = None
+    age: int | None = None
+    gender: str | None = None
+    occupation: str | None = None
+    target_level: str = "B2"
+    target_levels: list[str] = Field(default_factory=list)
+    learning_goal: str | None = None
+    learning_goals: list[str] = Field(default_factory=list)
     role: UserRole
     current_level: str
     fcm_token: str | None = None
     is_active: bool
     created_at: datetime
+
+    @model_validator(mode="after")
+    def populate_derived_fields(self) -> "UserOut":
+        if self.birth_date is not None:
+            computed = compute_age_from_birth_date(self.birth_date)
+            if computed is not None and 0 <= computed <= 150:
+                self.age = computed
+        if not self.target_levels:
+            parsed_targets = parse_csv_codes(self.target_level)
+            self.target_levels = parsed_targets if parsed_targets else ["B2"]
+        if not self.learning_goals:
+            self.learning_goals = parse_csv_codes(self.learning_goal)
+        return self
+
+
+class UserRecommendationsOut(BaseModel):
+    current_level: str
+    target_level: str
+    target_levels: list[str] = Field(default_factory=list)
+    occupation: str | None = None
+    learning_goal: str | None = None
+    learning_goals: list[str] = Field(default_factory=list)
+    target_gap_steps: int
+    focus_topics: list[str]
+    ai_roadmap_summary: str
+    recommended_assignment_ids: list[str]
+    recommended_assignments: list[AssignmentOut]
 
 
 class TokenResponse(BaseModel):

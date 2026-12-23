@@ -27,6 +27,7 @@ class SpeechAssessmentResult:
     prosody: float
     overall: float
     phonemes: list[PhonemeResult] = field(default_factory=list)
+    feedback_note: str | None = None
 
 
 @dataclass
@@ -54,7 +55,20 @@ class ISpeechAssessor(ABC):
 
     def create_stream_state(self) -> dict[str, Any]:
         """Create per-connection mutable streaming state (thread-safe across concurrent clients)."""
-        return {"pcm": bytearray(), "speech_frames": 0, "last_partial_bytes": 0}
+        return {
+            "pcm": bytearray(),
+            "speech_frames": 0,
+            "last_partial_bytes": 0,
+            "active_rms_frames": 0,
+        }
+
+    def should_run_partial(self, stream_state: dict[str, Any]) -> bytes | None:
+        """Optionally return a PCM snapshot for non-blocking background partial ASR."""
+        return None
+
+    def transcribe_partial(self, pcm_snapshot: bytes) -> str | None:
+        """Run lightweight partial transcription on a snapshot outside the receive loop."""
+        return None
 
     @abstractmethod
     def process_chunk(
