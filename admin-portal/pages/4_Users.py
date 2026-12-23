@@ -20,10 +20,13 @@ if resp.status_code != 200:
     st.stop()
 
 users = resp.json()
-search_q = st.text_input("Tìm theo tên hoặc email...", placeholder="Nhập tên hoặc email...").strip().lower()
+search_q = st.text_input("Tìm theo tên, @username hoặc email...", placeholder="Nhập tên, username hoặc email...").strip().lower()
 filtered = [
     u for u in users
-    if not search_q or search_q in u["email"].lower() or search_q in u["full_name"].lower()
+    if not search_q
+    or search_q in u["email"].lower()
+    or search_q in u["full_name"].lower()
+    or search_q in (u.get("username") or "").lower()
 ]
 st.caption(f"Hiển thị {len(filtered)} / {len(users)} tài khoản")
 
@@ -31,8 +34,16 @@ for u in filtered:
     with st.container(border=True):
         c1, c2, c3, c4 = st.columns([3.2, 1.5, 1.3, 1], vertical_alignment="center")
         with c1:
+            meta_parts = []
+            if u.get("username"):
+                meta_parts.append(f"@{u['username']}")
+            meta_parts.append(u["email"])
+            if u.get("occupation"):
+                meta_parts.append(u["occupation"])
+            if u.get("target_level"):
+                meta_parts.append(f"Mục tiêu {u['target_level']}")
             st.markdown(
-                render_avatar_row(u["full_name"], u["email"], u["role"], u["current_level"]),
+                render_avatar_row(u["full_name"], " • ".join(meta_parts), u["role"], u["current_level"]),
                 unsafe_allow_html=True,
             )
         with c2:

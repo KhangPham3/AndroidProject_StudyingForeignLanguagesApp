@@ -16,7 +16,8 @@ apply_studio_theme(
 with st.sidebar:
     if st.session_state.get("user"):
         u = st.session_state["user"]
-        st.markdown(render_avatar_row(u["full_name"], u["email"], u["role"], u.get("current_level", "C2")), unsafe_allow_html=True)
+        subtitle = f"@{u.get('username', '')} • {u['email']}" if u.get("username") else u["email"]
+        st.markdown(render_avatar_row(u["full_name"], subtitle, u["role"], u.get("current_level", "C2")), unsafe_allow_html=True)
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
         if st.button("Đăng xuất", use_container_width=True):
             st.session_state.pop("access_token", None)
@@ -33,7 +34,7 @@ if not st.session_state.get("access_token"):
         with st.container(border=True):
             st.subheader("Đăng nhập Giảng viên / Admin")
             with st.form("login_form"):
-                email = st.text_input("Email")
+                username = st.text_input("Tên đăng nhập (hoặc Email)")
                 password = st.text_input("Mật khẩu", type="password")
                 submitted = st.form_submit_button("Đăng nhập", type="primary", use_container_width=True)
 
@@ -42,7 +43,7 @@ if not st.session_state.get("access_token"):
                     resp = api_request(
                         "POST",
                         "/auth/login",
-                        json={"email": email, "password": password},
+                        json={"username": username.strip(), "password": password},
                         with_auth=False,
                     )
                     if resp.status_code == 200:
@@ -108,5 +109,6 @@ else:
         with st.container(border=True):
             st.markdown("**Phiên làm việc hiện tại**")
             u = st.session_state["user"]
-            st.markdown(render_avatar_row(u["full_name"], u["email"], u["role"], u.get("current_level", "C2")), unsafe_allow_html=True)
+            subtitle = f"@{u.get('username', '')} • {u['email']}" if u.get("username") else u["email"]
+            st.markdown(render_avatar_row(u["full_name"], subtitle, u["role"], u.get("current_level", "C2")), unsafe_allow_html=True)
             st.caption("Chọn mục ở thanh bên trái để quản lý Bài tập, Duyệt điểm, Thống kê hoặc Tài khoản.")

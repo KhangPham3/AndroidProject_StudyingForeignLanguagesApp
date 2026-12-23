@@ -10,7 +10,7 @@ require_lecturer_session()
 
 apply_studio_theme("Ngân hàng Bài tập & Học liệu IPA")
 
-SKILLS = ["SPEAKING", "LISTENING", "READING", "WRITING"]
+SKILLS = ["LISTENING", "READING", "WRITING", "SPEAKING"]
 CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"]
 TIER_LABELS = {
     "A1": ("Easy", "#ECFDF5", "#047857"),
@@ -45,12 +45,17 @@ with tab_assign:
         with st.expander("Thêm bài tập mới", expanded=False):
             with st.form("create_assignment_form"):
                 skill_type = st.selectbox("Kỹ năng", SKILLS)
-                assign_level = st.selectbox(
-                    "Độ khó",
-                    CEFR_LEVELS,
-                    index=2,
-                    format_func=lambda lv: f"{TIER_LABELS[lv][0]} ({lv})",
-                )
+                c_lv, c_ex = st.columns(2)
+                with c_lv:
+                    assign_level = st.selectbox(
+                        "Độ khó (Level)",
+                        CEFR_LEVELS,
+                        index=2,
+                        format_func=lambda lv: f"{TIER_LABELS[lv][0]} ({lv})",
+                    )
+                with c_ex:
+                    exercise_type = st.text_input("Loại bài", placeholder="VD: Dictation, Gap-Fill, Essay, IPA")
+                tags_csv = st.text_input("Thẻ tag (cách nhau dấu phẩy)", placeholder="VD: listening, daily, a2")
                 title = st.text_input("Tiêu đề")
                 content_prompt = st.text_area("Đề bài")
                 media_url = st.text_input("Media URL (tùy chọn)")
@@ -59,6 +64,11 @@ with tab_assign:
                     try:
                         ref_dict = json.loads(ref_json_str) if ref_json_str.strip() else {}
                         ref_dict["difficulty_level"] = assign_level
+                        if exercise_type.strip():
+                            ref_dict["exercise_type"] = exercise_type.strip()
+                        parsed_tags = [t.strip() for t in tags_csv.split(",") if t.strip()]
+                        if parsed_tags:
+                            ref_dict["tags"] = parsed_tags
                         resp = safe_api_request(
                             "POST",
                             "/admin/assignments",
@@ -88,9 +98,21 @@ with tab_assign:
             with st.container(border=True):
                 cols = st.columns([5.5, 1])
                 with cols[0]:
-                    diff_lvl = str((item.get("reference_answers") or {}).get("difficulty_level") or "B1")
+                    ref_data = item.get("reference_answers") or {}
+                    diff_lvl = str(ref_data.get("difficulty_level") or "B1")
+                    ex_type = str(ref_data.get("exercise_type") or "").strip()
+                    item_tags = [str(t).strip() for t in (ref_data.get("tags") or []) if str(t).strip()]
+                    ex_pill = (
+                        f"<span class='soft-pill' style='background:#EEF3FA;color:#475569;margin-left:6px;'>{ex_type}</span>"
+                        if ex_type
+                        else ""
+                    )
+                    tags_html = "".join(
+                        f"<span class='soft-pill' style='background:#F0FDF4;color:#047857;margin-left:5px;'>#{t}</span>"
+                        for t in item_tags[:4]
+                    )
                     st.markdown(
-                        f"{render_skill_badge(item['skill_type'])}{render_difficulty_pill(diff_lvl)} "
+                        f"{render_skill_badge(item['skill_type'])}{render_difficulty_pill(diff_lvl)}{ex_pill}{tags_html} "
                         f"<span style='font-weight:600;font-size:1rem;margin-left:6px;'>{item['title']}</span>",
                         unsafe_allow_html=True,
                     )
@@ -105,6 +127,23 @@ with tab_assign:
 
                 with st.expander("Chỉnh sửa"):
                     with st.form(f"edit_a_{item['assignment_id']}"):
+                        ec1, ec2, ec3 = st.columns(3)
+                        with ec1:
+                            e_skill = st.selectbox(
+                                "Kỹ năng",
+                                SKILLS,
+                                index=SKILLS.index(item["skill_type"]) if item["skill_type"] in SKILLS else 0,
+                            )
+                        with ec2:
+                            e_level = st.selectbox(
+                                "Level CEFR",
+                                CEFR_LEVELS,
+                                index=CEFR_LEVELS.index(diff_lvl.upper()) if diff_lvl.upper() in CEFR_LEVELS else 2,
+                                format_func=lambda lv: f"{TIER_LABELS[lv][0]} ({lv})",
+                            )
+                        with ec3:
+                            e_ex_type = st.text_input("Loại bài", value=ex_type)
+                        e_tags = st.text_input("Thẻ tag (dấu phẩy)", value=", ".join(item_tags))
                         e_title = st.text_input("Tiêu đề", value=item["title"])
                         e_prompt = st.text_area("Đề bài", value=item["content_prompt"])
                         e_ref = st.text_area(
@@ -114,10 +153,21 @@ with tab_assign:
                         if st.form_submit_button("Cập nhật", type="primary"):
                             try:
                                 ref_parsed = json.loads(e_ref) if e_ref.strip() else {}
+                                ref_parsed["difficulty_level"] = e_level
+                                if e_ex_type.strip():
+                                    ref_parsed["exercise_type"] = e_ex_type.strip()
+                                else:
+                                    ref_parsed.pop("exercise_type", None)
+                                parsed_e_tags = [t.strip() for t in e_tags.split(",") if t.strip()]
+                                if parsed_e_tags:
+                                    ref_parsed["tags"] = parsed_e_tags
+                                else:
+                                    ref_parsed.pop("tags", None)
                                 upd = safe_api_request(
                                     "PUT",
                                     f"/admin/assignments/{item['assignment_id']}",
                                     json={
+                                        "skill_type": e_skill,
                                         "title": e_title,
                                         "content_prompt": e_prompt,
                                         "reference_answers": ref_parsed,
