@@ -30,6 +30,8 @@ def api_request(
     if with_auth and resp.status_code == 401:
         st.session_state.pop("access_token", None)
         st.session_state.pop("user", None)
+        st.session_state["auth_expired"] = True
+        st.rerun()
     return resp
 
 

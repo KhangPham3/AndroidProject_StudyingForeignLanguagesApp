@@ -30,9 +30,11 @@ filtered = [
 ]
 st.caption(f"Hiển thị {len(filtered)} / {len(users)} tài khoản")
 
+CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"]
+
 for u in filtered:
     with st.container(border=True):
-        c1, c2, c3, c4 = st.columns([3.2, 1.5, 1.3, 1], vertical_alignment="center")
+        c1, c2, c2b, c3, c4 = st.columns([2.9, 1.3, 0.9, 1.1, 0.9], vertical_alignment="center")
         with c1:
             meta_parts = []
             if u.get("username"):
@@ -54,6 +56,15 @@ for u in filtered:
                 key=f"role_{u['user_id']}",
                 label_visibility="collapsed",
             )
+        with c2b:
+            cur_lvl = (u.get("current_level") or "A1").upper()
+            new_level = st.selectbox(
+                "CEFR",
+                CEFR_LEVELS,
+                index=CEFR_LEVELS.index(cur_lvl) if cur_lvl in CEFR_LEVELS else 0,
+                key=f"level_{u['user_id']}",
+                label_visibility="collapsed",
+            )
         with c3:
             new_active = st.toggle("Hoạt động", value=u["is_active"], key=f"active_{u['user_id']}")
         with c4:
@@ -61,7 +72,7 @@ for u in filtered:
                 upd = safe_api_request(
                     "PUT",
                     f"/admin/users/{u['user_id']}",
-                    json={"role": new_role, "is_active": new_active},
+                    json={"role": new_role, "is_active": new_active, "current_level": new_level},
                 )
                 if upd and upd.status_code == 200:
                     st.success("Đã lưu.")

@@ -1,3 +1,5 @@
+import html
+
 import streamlit as st
 
 from api_client import DEFAULT_API_BASE, api_request, safe_api_request
@@ -28,7 +30,9 @@ with st.sidebar:
         api_url = st.text_input("Backend API", value=st.session_state.get("api_base_url", DEFAULT_API_BASE))
         st.session_state["api_base_url"] = api_url
 
-if not st.session_state.get("access_token"):
+if not st.session_state.get("access_token") or "user" not in st.session_state:
+    if st.session_state.pop("auth_expired", False):
+        st.warning("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.")
     _, center_col, _ = st.columns([1.2, 1.3, 1.2])
     with center_col:
         with st.container(border=True):
@@ -74,13 +78,13 @@ else:
     k1.markdown(render_kpi_card("Học liệu IPA", items_count, "Thẻ ôn tập FSRS", "#2563EB"), unsafe_allow_html=True)
     k2.markdown(render_kpi_card("Bài tập", len(assign_list), "4 kỹ năng", "#0EA5E9"), unsafe_allow_html=True)
     k3.markdown(render_kpi_card("Chờ duyệt", len(queue_list), "Hàng đợi Co-Grading", "#F59E0B"), unsafe_allow_html=True)
-    if stats:
+    if stats and stats.get("total_approved", 0) > 0:
         k4.markdown(
             render_kpi_card("Đồng thuận AI–GV", f"{stats['agreement_rate_percent']:.0f}%", f"MAE {stats['mean_absolute_error']:.2f} đ", "#10B981"),
             unsafe_allow_html=True,
         )
     else:
-        k4.markdown(render_kpi_card("Đồng thuận AI–GV", "—", None, "#10B981"), unsafe_allow_html=True)
+        k4.markdown(render_kpi_card("Đồng thuận AI–GV", "—", "Chưa có bài duyệt", "#10B981"), unsafe_allow_html=True)
 
     st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
@@ -96,7 +100,7 @@ else:
                 for sub in queue_list[:4]:
                     a_info = assign_map.get(sub["assignment_id"], {})
                     skill_html = render_skill_badge(a_info.get("skill_type", "WRITING"))
-                    title = a_info.get("title", "Bài nộp")
+                    title = html.escape(str(a_info.get("title", "Bài nộp")))
                     score = f"{sub['ai_score']:.1f} đ" if sub.get("ai_score") is not None else "—"
                     st.markdown(
                         f"<div style='display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #F1F5F9;'>"
@@ -108,7 +112,9 @@ else:
     with right_col:
         with st.container(border=True):
             st.markdown("**Phiên làm việc hiện tại**")
-            u = st.session_state["user"]
+            u = st.session_state.get("user")
+            if not u:
+                st.rerun()
             subtitle = f"@{u.get('username', '')} • {u['email']}" if u.get("username") else u["email"]
             st.markdown(render_avatar_row(u["full_name"], subtitle, u["role"], u.get("current_level", "C2")), unsafe_allow_html=True)
             st.caption("Chọn mục ở thanh bên trái để quản lý Bài tập, Duyệt điểm, Thống kê hoặc Tài khoản.")

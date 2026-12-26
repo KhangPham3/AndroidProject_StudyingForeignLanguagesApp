@@ -195,8 +195,8 @@ with tab_placement:
                             f"**{html.escape(rec['full_name'])}** ({html.escape(rec['email'])})"
                         )
                         st.markdown(
-                            f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>AI đề xuất: {rec['ai_recommended_level']}</span> "
-                            f"<span class='soft-pill' style='background:#ECFDF5;color:#047857;margin-left:6px;'>Level hiện tại: {rec['current_level']}</span>",
+                            f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>AI đề xuất: {html.escape(str(rec['ai_recommended_level']))}</span> "
+                            f"<span class='soft-pill' style='background:#ECFDF5;color:#047857;margin-left:6px;'>Level hiện tại: {html.escape(str(rec['current_level']))}</span>",
                             unsafe_allow_html=True,
                         )
                     with top_r:
