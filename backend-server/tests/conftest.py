@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import sessionmaker
 
 os.environ.setdefault("USE_MOCK_AI", "true")
+os.environ.setdefault("DISABLE_RATE_LIMIT", "true")
 os.environ["CELERY_TASK_ALWAYS_EAGER"] = "true"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-for-pytest-only-do-not-use-in-prod"
 

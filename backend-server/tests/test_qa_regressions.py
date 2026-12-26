@@ -1,0 +1,401 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.ai.nlp_pipeline import compute_calibrated_writing_score
+from app.core.rate_limit import reset_rate_limit_state
+from app.core.security import hash_password, verify_password
+from app.models.enums import SkillType, SubmissionStatus, UserRole
+from app.models.models import Assignment, LearningItem, ReviewLog, Submission, User
+from app.workers.tasks import grade_submission_with_session
+
+
+async def _register_and_login(client: AsyncClient, username: str, email: str, role: UserRole = UserRole.LEARNER, db_session_maker=None):
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": username,
+            "email": email,
+            "password": "Password@123",
+            "full_name": f"Test {username}",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    user_id = uuid.UUID(resp.json()["user_id"])
+    if role != UserRole.LEARNER and db_session_maker is not None:
+        async with db_session_maker() as db:
+            user = (await db.execute(select(User).where(User.user_id == user_id))).scalar_one()
+            user.role = role
+            await db.commit()
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": "Password@123"},
+    )
+    assert login_resp.status_code == 200, login_resp.text
+    token = login_resp.json()["access_token"]
+    return user_id, {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.asyncio
+async def test_qa002_password_over_72_bytes_never_500(client: AsyncClient):
+    long_pw = "a" * 80
+    reg_resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "longpwuser",
+            "email": "longpw@example.com",
+            "password": long_pw,
+            "full_name": "Long PW",
+        },
+    )
+    assert reg_resp.status_code == 422
+
+    # Multi-byte UTF-8 password <= 72 chars but > 72 bytes (30 chars * 3 bytes = 90 bytes)
+    vi_pw = "ệ" * 30
+    assert len(vi_pw) < 72
+    assert len(vi_pw.encode("utf-8")) > 72
+    vi_reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "vipwuser",
+            "email": "vipw@example.com",
+            "password": vi_pw,
+            "full_name": "VI PW",
+        },
+    )
+    assert vi_reg.status_code == 422
+
+    hashed = hash_password("Secret@123")
+    assert verify_password("a" * 90, hashed) is False
+
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "nonexistent", "password": "x" * 100},
+    )
+    assert login_resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_qa011_grading_never_overwrites_admin_approved(test_env):
+    _, session_maker = test_env
+    async with session_maker() as db:
+        admin = User(
+            username="qa_admin",
+            email="qa_admin@example.com",
+            password_hash=hash_password("Admin@1234"),
+            full_name="QA Admin",
+            role=UserRole.ADMIN,
+            current_level="C2",
+            is_active=True,
+        )
+        learner = User(
+            username="qa_learner",
+            email="qa_learner@example.com",
+            password_hash=hash_password("Learn@1234"),
+            full_name="QA Learner",
+            role=UserRole.LEARNER,
+            current_level="B1",
+            is_active=True,
+        )
+        db.add_all([admin, learner])
+        await db.flush()
+
+        asg = Assignment(
+            created_by=admin.user_id,
+            skill_type=SkillType.WRITING,
+            title="QA Essay",
+            content_prompt="Write about technology.",
+            reference_answers={"topic": "Technology helps education."},
+        )
+        db.add(asg)
+        await db.flush()
+
+        sub = Submission(
+            user_id=learner.user_id,
+            assignment_id=asg.assignment_id,
+            student_answer="Technology improves learning outcomes significantly across schools.",
+            status=SubmissionStatus.ADMIN_APPROVED,
+            ai_score=None,
+            lecturer_score=91.0,
+            final_score=91.0,
+            reviewed_by=admin.user_id,
+        )
+        db.add(sub)
+        await db.commit()
+        sub_id = sub.submission_id
+
+    import app.workers.tasks as worker_tasks
+
+    with worker_tasks.SyncSessionLocal() as sync_db:
+        assert isinstance(sync_db, Session)
+        score = grade_submission_with_session(sub_id, sync_db)
+        assert score == 91.0
+
+    async with session_maker() as db:
+        refreshed = (await db.execute(select(Submission).where(Submission.submission_id == sub_id))).scalar_one()
+        assert refreshed.status == SubmissionStatus.ADMIN_APPROVED
+        assert refreshed.final_score == 91.0
+
+
+@pytest.mark.asyncio
+async def test_qa012_qa013_idempotent_submission_review_and_idor_guard(test_env, client: AsyncClient):
+    _, session_maker = test_env
+    u1_id, h1 = await _register_and_login(client, "user_one", "u1@example.com")
+    _u2_id, h2 = await _register_and_login(client, "user_two", "u2@example.com")
+
+    async with session_maker() as db:
+        item = LearningItem(
+            content_text="Hello world",
+            ipa_transcription="/həˈloʊ wɜːrld/",
+            difficulty_level="A1",
+            topic_tag="greeting",
+        )
+        asg = Assignment(
+            created_by=u1_id,
+            skill_type=SkillType.WRITING,
+            title="Test",
+            content_prompt="Prompt",
+            reference_answers={"topic": "Hello"},
+        )
+        db.add_all([item, asg])
+        await db.commit()
+        item_id, asg_id = item.item_id, asg.assignment_id
+
+    client_sub_id = str(uuid.uuid4())
+    r1 = await client.post(
+        "/api/v1/submissions",
+        headers=h1,
+        json={"submission_id": client_sub_id, "assignment_id": str(asg_id), "student_answer": "Hello world essay"},
+    )
+    assert r1.status_code == 202
+    r2 = await client.post(
+        "/api/v1/submissions",
+        headers=h1,
+        json={"submission_id": client_sub_id, "assignment_id": str(asg_id), "student_answer": "Hello world essay"},
+    )
+    assert r2.status_code == 202
+    assert r2.json()["submission_id"] == client_sub_id
+
+    # Cross-user submission_id must be rejected on POST /submissions and ignored in /sync/batch
+    r_idor = await client.post(
+        "/api/v1/submissions",
+        headers=h2,
+        json={"submission_id": client_sub_id, "assignment_id": str(asg_id), "student_answer": "Steal"},
+    )
+    assert r_idor.status_code == 403
+
+    client_log_id = str(uuid.uuid4())
+    rv1 = await client.post(
+        "/api/v1/study/review",
+        headers=h1,
+        json={"log_id": client_log_id, "item_id": str(item_id), "rating": 3},
+    )
+    assert rv1.status_code == 200
+    rv2 = await client.post(
+        "/api/v1/study/review",
+        headers=h1,
+        json={"log_id": client_log_id, "item_id": str(item_id), "rating": 3},
+    )
+    assert rv2.status_code == 200
+    assert rv2.json()["log_id"] == client_log_id
+
+    sync_idor = await client.post(
+        "/api/v1/sync/batch",
+        headers=h2,
+        json={
+            "review_logs": [
+                {
+                    "log_id": client_log_id,
+                    "item_id": str(item_id),
+                    "rating": 4,
+                    "elapsed_days": 1.0,
+                    "reviewed_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+                }
+            ],
+            "submissions": [
+                {
+                    "submission_id": client_sub_id,
+                    "assignment_id": str(asg_id),
+                    "student_answer": "Cross user steal",
+                    "submitted_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ],
+        },
+    )
+    assert sync_idor.status_code == 200
+    assert client_log_id not in sync_idor.json()["synced_log_ids"]
+    assert client_sub_id not in sync_idor.json()["synced_submission_ids"]
+
+
+@pytest.mark.asyncio
+async def test_qa018_qa027_qa019_qa036_validations_and_pagination(test_env, client: AsyncClient):
+    _, session_maker = test_env
+    admin_id, admin_h = await _register_and_login(
+        client, "adm_qa", "adm_qa@example.com", role=UserRole.ADMIN, db_session_maker=session_maker
+    )
+    # QA-027: empty DB -> agreement_rate_percent must be 0.0 (not misleading 100.0)
+    ag = await client.get("/api/v1/admin/analytics/agreement", headers=admin_h)
+    assert ag.status_code == 200
+    assert ag.json()["total_approved"] == 0
+    assert ag.json()["agreement_rate_percent"] == 0.0
+
+    # QA-019: invalid CEFR level & self-disable/demote blocked
+    bad_lvl = await client.put(
+        f"/api/v1/admin/users/{admin_id}",
+        headers=admin_h,
+        json={"current_level": "XYZ"},
+    )
+    assert bad_lvl.status_code == 422
+
+    self_disable = await client.put(
+        f"/api/v1/admin/users/{admin_id}",
+        headers=admin_h,
+        json={"is_active": False},
+    )
+    assert self_disable.status_code == 400
+
+    self_demote = await client.put(
+        f"/api/v1/admin/users/{admin_id}",
+        headers=admin_h,
+        json={"role": "LEARNER"},
+    )
+    assert self_demote.status_code == 400
+
+    # QA-018: blank or overly long answer rejected; emoji-only Writing gets 0.0
+    blank_sub = await client.post(
+        "/api/v1/submissions",
+        headers=admin_h,
+        json={"assignment_id": str(uuid.uuid4()), "student_answer": "     "},
+    )
+    assert blank_sub.status_code == 422
+
+    long_sub = await client.post(
+        "/api/v1/submissions",
+        headers=admin_h,
+        json={"assignment_id": str(uuid.uuid4()), "student_answer": "a" * 16000},
+    )
+    assert long_sub.status_code == 422
+
+    score_emoji, bd_emoji = compute_calibrated_writing_score("😀😀😀 !!!", 0.9, [], {})
+    assert score_emoji == 0.0
+    assert "non_english_warning" in bd_emoji
+
+    # QA-036: pagination limit/offset supported
+    paged = await client.get("/api/v1/admin/users?limit=1&offset=0", headers=admin_h)
+    assert paged.status_code == 200
+    assert len(paged.json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_qa034_rate_limit_enforced_when_enabled(client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DISABLE_RATE_LIMIT", "false")
+    reset_rate_limit_state()
+    statuses: list[int] = []
+    for _ in range(32):
+        r = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "nobody", "password": "wrongpassword"},
+        )
+        statuses.append(r.status_code)
+    assert 429 in statuses
+
+
+@pytest.mark.asyncio
+async def test_qa021_silence_ws_does_not_create_fsrs_review(test_env, sync_test_client):
+    _, session_maker = test_env
+    reg = sync_test_client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "ws_silence",
+            "email": "ws_silence@example.com",
+            "password": "Password@123",
+            "full_name": "WS Silence",
+        },
+    )
+    assert reg.status_code == 201
+    token = sync_test_client.post(
+        "/api/v1/auth/login",
+        json={"username": "ws_silence", "password": "Password@123"},
+    ).json()["access_token"]
+
+    async with session_maker() as db:
+        item = LearningItem(
+            content_text="Silence test card",
+            ipa_transcription="/ˈsaɪləns/",
+            difficulty_level="A1",
+            topic_tag="general",
+        )
+        db.add(item)
+        await db.commit()
+        item_id = item.item_id
+
+    with sync_test_client.websocket_connect(f"/ws/v1/speech/assess/{item_id}?token={token}") as ws:
+        ws.send_bytes(b"\x00" * 6400)
+        ws.send_json({"action": "END_OF_STREAM"})
+        final_msg = None
+        for _ in range(10):
+            msg = ws.receive_json()
+            if msg.get("type") == "final":
+                final_msg = msg
+                break
+        assert final_msg is not None
+        assert final_msg["scores"]["overall"] == 0.0
+        assert final_msg["next_due_date"] is None
+
+    async with session_maker() as db:
+        rows = (await db.execute(select(ReviewLog))).scalars().all()
+        assert len(rows) == 0
+
+
+@pytest.mark.asyncio
+async def test_qa015_out_of_order_review_preserves_newer_dsr(test_env, client: AsyncClient):
+    _, session_maker = test_env
+    _, headers = await _register_and_login(client, "ooo_user", "ooo@example.com")
+    async with session_maker() as db:
+        item = LearningItem(
+            content_text="Order test",
+            ipa_transcription="/ˈɔːrdər/",
+            difficulty_level="A1",
+            topic_tag="general",
+        )
+        db.add(item)
+        await db.commit()
+        item_id = str(item.item_id)
+
+    now = datetime.now(timezone.utc)
+    r_new = await client.post(
+        "/api/v1/study/review",
+        headers=headers,
+        json={"item_id": item_id, "rating": 4, "reviewed_at": now.isoformat()},
+    )
+    assert r_new.status_code == 200
+    newer_stability = r_new.json()["stability"]
+    newer_due = r_new.json()["due_date"]
+
+    # Sync an older offline review (rating=1 AGAIN, 2 days earlier)
+    older_log_id = str(uuid.uuid4())
+    r_sync = await client.post(
+        "/api/v1/sync/batch",
+        headers=headers,
+        json={
+            "review_logs": [
+                {
+                    "log_id": older_log_id,
+                    "item_id": item_id,
+                    "rating": 1,
+                    "elapsed_days": 1.0,
+                    "reviewed_at": (now - timedelta(days=2)).isoformat(),
+                }
+            ],
+            "submissions": [],
+        },
+    )
+    assert r_sync.status_code == 200
+    assert older_log_id in r_sync.json()["synced_log_ids"]
+    state_after = r_sync.json()["updated_states"][0]
+    assert state_after["stability"] == pytest.approx(newer_stability)
+    assert state_after["due_date"][:19] == newer_due[:19]
