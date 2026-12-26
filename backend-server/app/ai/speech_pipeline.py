@@ -1,6 +1,7 @@
 import difflib
 import logging
 import re
+import threading
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -299,6 +300,10 @@ class RealSpeechAssessor(ISpeechAssessor):
         self._vocab: dict[str, int] = {}
         self._id_to_token: dict[int, str] = {}
         self._blank_id: int = 0
+        self._vad_lock = threading.Lock()
+        self._whisper_lock = threading.Lock()
+        self._wav2vec_lock = threading.Lock()
+        self._phonemizer_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=2)
         self._settings = get_settings()
 
@@ -398,8 +403,9 @@ class RealSpeechAssessor(ISpeechAssessor):
         import torch
 
         if self._vad_model is not None and samples_f32.size >= 512:
-            with torch.no_grad():
-                prob = float(self._vad_model(torch.from_numpy(samples_f32[:512]), 16000).item())
+            with self._vad_lock:
+                with torch.no_grad():
+                    prob = float(self._vad_model(torch.from_numpy(samples_f32[:512]), 16000).item())
             return prob >= 0.45
         return float(np.sqrt(np.mean(samples_f32 ** 2))) >= 0.015
 
@@ -415,6 +421,10 @@ class RealSpeechAssessor(ISpeechAssessor):
         state = stream_state if stream_state is not None else self.create_stream_state()
         pcm_buf: bytearray = state.setdefault("pcm", bytearray())
         pcm_buf.extend(pcm_chunk)
+        # Keep only the latest ~4 seconds (128,000 bytes) in memory to prevent unbounded RAM growth
+        if len(pcm_buf) > 128_000:
+            del pcm_buf[:-128_000]
+        state["total_bytes"] = int(state.get("total_bytes", 0)) + len(pcm_chunk)
 
         usable = len(pcm_chunk) - (len(pcm_chunk) % 2)
         samples = np.frombuffer(pcm_chunk[:usable], dtype=np.int16)
@@ -430,12 +440,11 @@ class RealSpeechAssessor(ISpeechAssessor):
         if self._whisper is None:
             return None
         pcm_buf: bytearray = stream_state.get("pcm", bytearray())
+        total_bytes = int(stream_state.get("total_bytes", len(pcm_buf)))
         last_bytes = int(stream_state.get("last_partial_bytes", 0))
-        if len(pcm_buf) - last_bytes >= 32_000 and int(stream_state.get("speech_frames", 0)) >= 5:
-            stream_state["last_partial_bytes"] = len(pcm_buf)
-            # Only send the latest ~4 seconds (128,000 bytes) to keep partial ASR fast on CPU
-            window = bytes(pcm_buf[-128_000:])
-            return window
+        if total_bytes - last_bytes >= 32_000 and int(stream_state.get("speech_frames", 0)) >= 5:
+            stream_state["last_partial_bytes"] = total_bytes
+            return bytes(pcm_buf[-128_000:])
         return None
 
     def transcribe_partial(self, pcm_snapshot: bytes) -> str | None:
@@ -444,17 +453,19 @@ class RealSpeechAssessor(ISpeechAssessor):
         waveform, rms, peak, _ = measure_audio_activity(pcm_snapshot)
         if rms < 0.008 or peak < 0.03:
             return None
-        segments, _ = self._whisper.transcribe(
-            waveform,
-            language="en",
-            beam_size=1,
-            vad_filter=True,
-            condition_on_previous_text=False,
-            without_timestamps=True,
-        )
+        with self._whisper_lock:
+            segments, _ = self._whisper.transcribe(
+                waveform,
+                language="en",
+                beam_size=1,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                without_timestamps=True,
+            )
+            seg_list = list(segments)
         valid = [
             seg.text.strip()
-            for seg in segments
+            for seg in seg_list
             if getattr(seg, "no_speech_prob", 0.0) < 0.72 and getattr(seg, "avg_logprob", -0.5) > -1.45
         ]
         partial_text = " ".join(valid).strip()
@@ -465,13 +476,14 @@ class RealSpeechAssessor(ISpeechAssessor):
         import torch
 
         if self._vad_model is not None and self._get_speech_timestamps is not None and waveform.size >= 512:
-            ts = self._get_speech_timestamps(
-                torch.from_numpy(waveform),
-                self._vad_model,
-                sampling_rate=16000,
-                threshold=0.45,
-                min_speech_duration_ms=180,
-            )
+            with self._vad_lock:
+                ts = self._get_speech_timestamps(
+                    torch.from_numpy(waveform),
+                    self._vad_model,
+                    sampling_rate=16000,
+                    threshold=0.45,
+                    min_speech_duration_ms=180,
+                )
             if not ts:
                 return np.empty(0, dtype=np.float32), 0.0
             total_speech_samples = sum(max(0, int(seg["end"]) - int(seg["start"])) for seg in ts)
@@ -498,9 +510,10 @@ class RealSpeechAssessor(ISpeechAssessor):
         clean = re.sub(r"[^A-Za-z']", "", word).strip().lower()
         if self._espeak_backend is not None and self._phoneme_sep is not None and clean:
             try:
-                ipa_list = self._espeak_backend.phonemize(
-                    [clean], separator=self._phoneme_sep, strip=True
-                )
+                with self._phonemizer_lock:
+                    ipa_list = self._espeak_backend.phonemize(
+                        [clean], separator=self._phoneme_sep, strip=True
+                    )
                 ipa_out = ipa_list[0] if ipa_list else ""
                 tokens: list[str] = []
                 for tok in ipa_out.replace("|", " ").split():
@@ -516,7 +529,8 @@ class RealSpeechAssessor(ISpeechAssessor):
                 pass
         if self._phonemizer_fn is not None and clean:
             try:
-                ipa_out = self._phonemizer_fn(clean, language="en-us", backend="espeak", strip=True)
+                with self._phonemizer_lock:
+                    ipa_out = self._phonemizer_fn(clean, language="en-us", backend="espeak", strip=True)
                 tokens = [ch for ch in ipa_out.strip() if ch in self._vocab and ch not in (" ", "|")]
                 if tokens:
                     return tokens
@@ -547,21 +561,23 @@ class RealSpeechAssessor(ISpeechAssessor):
             return _empty_speech_result("Không phát hiện giọng nói. Vui lòng thử lại và nói rõ hơn.")
 
         def _run_whisper() -> list[Any]:
-            segs, _ = self._whisper.transcribe(
-                trimmed,
-                language="en",
-                beam_size=1,
-                vad_filter=True,
-                condition_on_previous_text=False,
-                without_timestamps=True,
-            )
-            return list(segs)
+            with self._whisper_lock:
+                segs, _ = self._whisper.transcribe(
+                    trimmed,
+                    language="en",
+                    beam_size=1,
+                    vad_filter=True,
+                    condition_on_previous_text=False,
+                    without_timestamps=True,
+                )
+                return list(segs)
 
         def _run_wav2vec() -> Any:
-            inputs = self._wav2vec_processor(trimmed, sampling_rate=16000, return_tensors="pt", padding=True)
-            with torch.no_grad():
-                logits = self._wav2vec_model(inputs.input_values.to(self._settings.AI_DEVICE)).logits
-                return torch.log_softmax(logits, dim=-1).squeeze(0).cpu()  # [T, V]
+            with self._wav2vec_lock:
+                inputs = self._wav2vec_processor(trimmed, sampling_rate=16000, return_tensors="pt", padding=True)
+                with torch.no_grad():
+                    logits = self._wav2vec_model(inputs.input_values.to(self._settings.AI_DEVICE)).logits
+                    return torch.log_softmax(logits, dim=-1).squeeze(0).cpu()  # [T, V]
 
         whisper_fut = self._executor.submit(_run_whisper)
         log_probs_t = _run_wav2vec()

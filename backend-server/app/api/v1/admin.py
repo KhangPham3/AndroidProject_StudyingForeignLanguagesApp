@@ -140,10 +140,12 @@ async def delete_assignment(
 @router.get("/submissions", response_model=list[SubmissionOut])
 async def list_submissions_queue(
     submission_status: SubmissionStatus | None = Query(default=SubmissionStatus.AI_PROCESSED, alias="status"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(require_roles(UserRole.LECTURER)),
     db: AsyncSession = Depends(get_db),
 ) -> list[Submission]:
-    """List submissions filtered by status for lecturer/admin co-grading queue."""
+    """List paginated submissions filtered by status for lecturer/admin co-grading queue."""
     stmt = (
         select(Submission)
         .where(Submission.assignment_id != PLACEMENT_ASSIGNMENT_ID)
@@ -151,7 +153,7 @@ async def list_submissions_queue(
     )
     if submission_status is not None:
         stmt = stmt.where(Submission.status == submission_status)
-    res = await db.execute(stmt)
+    res = await db.execute(stmt.offset(offset).limit(limit))
     return list(res.scalars().all())
 
 
@@ -183,11 +185,13 @@ async def get_agreement_analytics(
 
 @router.get("/users", response_model=list[UserOut])
 async def list_users(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(require_roles(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> list[User]:
-    """List all users (ADMIN only)."""
-    res = await db.execute(select(User).order_by(User.created_at.desc()))
+    """List paginated users (ADMIN only)."""
+    res = await db.execute(select(User).order_by(User.created_at.desc()).offset(offset).limit(limit))
     return list(res.scalars().all())
 
 
@@ -195,7 +199,7 @@ async def list_users(
 async def update_user_admin(
     user_id: UUID,
     payload: UserAdminUpdateRequest,
-    _: User = Depends(require_roles(UserRole.ADMIN)),
+    current_user: User = Depends(require_roles(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Update user role, level, or active status (ADMIN only)."""
@@ -204,7 +208,20 @@ async def update_user_admin(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    for field_name, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if user.user_id == current_user.user_id:
+        if updates.get("is_active") is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể tự vô hiệu hóa tài khoản Admin đang đăng nhập.",
+            )
+        if "role" in updates and updates["role"] != current_user.role:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể tự hạ quyền tài khoản Admin đang đăng nhập.",
+            )
+
+    for field_name, value in updates.items():
         setattr(user, field_name, value)
 
     await db.commit()

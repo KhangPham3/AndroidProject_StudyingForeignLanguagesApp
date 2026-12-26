@@ -17,16 +17,18 @@ router = APIRouter(tags=["Assignments & Learning Items"])
 async def list_learning_items(
     difficulty_level: str | None = Query(default=None),
     topic_tag: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LearningItem]:
-    """List learning items optionally filtered by difficulty_level and topic_tag."""
+    """List paginated learning items optionally filtered by difficulty_level and topic_tag."""
     stmt = select(LearningItem).order_by(LearningItem.created_at.asc())
     if difficulty_level is not None:
         stmt = stmt.where(LearningItem.difficulty_level == difficulty_level)
     if topic_tag is not None:
         stmt = stmt.where(LearningItem.topic_tag == topic_tag)
-    res = await db.execute(stmt)
+    res = await db.execute(stmt.offset(offset).limit(limit))
     return list(res.scalars().all())
 
 
@@ -35,10 +37,12 @@ async def list_assignments(
     skill_type: SkillType | None = Query(default=None),
     difficulty_level: str | None = Query(default=None),
     tag: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[Assignment]:
-    """List assignments optionally filtered by skill_type, difficulty_level, or tag."""
+    """List paginated assignments optionally filtered by skill_type, difficulty_level, or tag."""
     stmt = (
         select(Assignment)
         .where(Assignment.assignment_id != PLACEMENT_ASSIGNMENT_ID)
@@ -63,4 +67,4 @@ async def list_assignments(
             for a in items
             if target_tag in [str(t).lower() for t in ((a.reference_answers or {}).get("tags") or [])]
         ]
-    return items
+    return items[offset : offset + limit]

@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import SkillType, SubmissionStatus
 
@@ -38,7 +38,15 @@ class AssignmentOut(BaseModel):
 
 class SubmissionCreate(BaseModel):
     assignment_id: UUID
-    student_answer: str = Field(min_length=1)
+    student_answer: str = Field(min_length=1, max_length=15000)
+    submission_id: UUID | None = None
+
+    @field_validator("student_answer")
+    @classmethod
+    def validate_non_blank_answer(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Bài nộp không được chỉ chứa khoảng trắng.")
+        return value.strip()
 
 
 class SubmissionAcceptedResponse(BaseModel):

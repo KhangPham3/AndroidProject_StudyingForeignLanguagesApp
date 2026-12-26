@@ -8,15 +8,24 @@ from app.core.config import get_settings
 
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using Bcrypt."""
+    """Hash a plaintext password using Bcrypt (max 72 UTF-8 bytes)."""
+    encoded = password.encode("utf-8")
+    if len(encoded) > 72:
+        raise ValueError("Mật khẩu không được vượt quá 72 byte (UTF-8).")
     salt = bcrypt.gensalt()
-    hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
+    hashed = bcrypt.hashpw(encoded, salt)
     return hashed.decode("utf-8")
 
 
 def verify_password(plain_password: str, password_hash: str) -> bool:
-    """Verify a plaintext password against a stored Bcrypt hash."""
-    return bcrypt.checkpw(plain_password.encode("utf-8"), password_hash.encode("utf-8"))
+    """Verify a plaintext password against a stored Bcrypt hash safely."""
+    encoded = plain_password.encode("utf-8")
+    if len(encoded) > 72:
+        return False
+    try:
+        return bcrypt.checkpw(encoded, password_hash.encode("utf-8"))
+    except ValueError:
+        return False
 
 
 def create_access_token(

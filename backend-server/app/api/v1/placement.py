@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.rate_limit import rate_limit
 from app.models.enums import UserRole
 from app.models.models import User
 from app.schemas.placement import (
@@ -31,7 +32,11 @@ async def fetch_placement_test(_: User = Depends(get_current_user)) -> list[Plac
     return get_placement_questions()
 
 
-@router.post("/placement/submit", response_model=PlacementResultOut)
+@router.post(
+    "/placement/submit",
+    response_model=PlacementResultOut,
+    dependencies=[Depends(rate_limit("placement_submit", limit=15, window_seconds=60))],
+)
 async def submit_placement_test(
     payload: PlacementSubmitRequest,
     current_user: User = Depends(get_current_user),
@@ -58,11 +63,13 @@ async def fetch_my_latest_placement(
 
 @router.get("/admin/placement-results", response_model=list[PlacementAdminRecordOut])
 async def list_placement_results_admin(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(require_roles(UserRole.LECTURER)),
     db: AsyncSession = Depends(get_db),
 ) -> list[PlacementAdminRecordOut]:
     """List learner placement test results for LECTURER or ADMIN review and adjustment."""
-    return await list_all_placement_results(db=db)
+    return await list_all_placement_results(db=db, limit=limit, offset=offset)
 
 
 @router.put("/admin/placement-results/{submission_id}/adjust", response_model=PlacementAdminRecordOut)

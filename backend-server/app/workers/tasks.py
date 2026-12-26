@@ -31,6 +31,10 @@ def grade_submission_with_session(submission_id: uuid.UUID, db: Session) -> floa
     if submission is None:
         raise ValueError(f"Submission {submission_id} not found")
 
+    if submission.status == SubmissionStatus.ADMIN_APPROVED:
+        logger.info("Skipping AI grading for %s: already ADMIN_APPROVED", submission_id)
+        return float(submission.ai_score if submission.ai_score is not None else (submission.final_score or 0.0))
+
     assignment = db.execute(
         select(Assignment).where(Assignment.assignment_id == submission.assignment_id)
     ).scalar_one_or_none()
@@ -42,6 +46,12 @@ def grade_submission_with_session(submission_id: uuid.UUID, db: Session) -> floa
         student_answer=submission.student_answer,
         reference_answers=assignment.reference_answers or {},
     )
+    # Re-check status before commit to avoid overwriting concurrent lecturer approval
+    db.refresh(submission, attribute_names=["status"])
+    if submission.status == SubmissionStatus.ADMIN_APPROVED:
+        logger.info("Skipping AI overwrite for %s: approved while grading", submission_id)
+        return float(submission.ai_score if submission.ai_score is not None else (submission.final_score or 0.0))
+
     submission.ai_score = result.score
     submission.ai_feedback = result.feedback
     submission.status = SubmissionStatus.AI_PROCESSED
@@ -53,7 +63,13 @@ def grade_submission_with_session(submission_id: uuid.UUID, db: Session) -> floa
 def grade_submission_task(self, submission_id_str: str) -> dict:
     """Celery task for asynchronous grading of Writing/Listening/Reading/Speaking submissions."""
     submission_id = uuid.UUID(submission_id_str)
-    with SyncSessionLocal() as db:
-        score = grade_submission_with_session(submission_id, db)
+    try:
+        with SyncSessionLocal() as db:
+            score = grade_submission_with_session(submission_id, db)
+    except ValueError:
+        raise
+    except Exception as exc:
+        logger.warning("Transient error grading %s (%s); scheduling retry.", submission_id_str, exc)
+        raise self.retry(exc=exc, countdown=5)
     logger.info("Graded submission %s -> ai_score=%.1f", submission_id, score)
     return {"submission_id": submission_id_str, "ai_score": score, "status": SubmissionStatus.AI_PROCESSED.value}

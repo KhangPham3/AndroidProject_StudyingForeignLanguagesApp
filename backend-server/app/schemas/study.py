@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import ReviewRating
 
@@ -57,6 +57,7 @@ class ReviewRequest(BaseModel):
     item_id: UUID
     rating: ReviewRating
     reviewed_at: datetime | None = None
+    log_id: UUID | None = None
 
 
 class ReviewResponse(BaseModel):
@@ -83,8 +84,15 @@ class BatchSyncReviewItem(BaseModel):
 class BatchSyncSubmissionItem(BaseModel):
     submission_id: UUID
     assignment_id: UUID
-    student_answer: str
+    student_answer: str = Field(min_length=1, max_length=15000)
     submitted_at: datetime
+
+    @field_validator("student_answer")
+    @classmethod
+    def validate_non_blank_answer(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Bài nộp không được chỉ chứa khoảng trắng.")
+        return value.strip()
 
 
 class BatchSyncRequest(BaseModel):

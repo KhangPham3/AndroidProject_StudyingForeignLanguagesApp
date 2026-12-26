@@ -73,7 +73,7 @@ async def compute_agreement_analytics(
             total_approved=0,
             mean_absolute_error=0.0,
             mean_signed_bias=0.0,
-            agreement_rate_percent=100.0,
+            agreement_rate_percent=0.0,
             threshold_points=threshold_points,
         )
 
@@ -96,7 +96,7 @@ async def compute_agreement_analytics(
             total_approved=0,
             mean_absolute_error=0.0,
             mean_signed_bias=0.0,
-            agreement_rate_percent=100.0,
+            agreement_rate_percent=0.0,
             threshold_points=threshold_points,
         )
 

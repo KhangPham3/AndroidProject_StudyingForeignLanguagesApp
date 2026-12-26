@@ -101,6 +101,8 @@ async def record_review(
     rating: int,
     reviewed_at: datetime | None = None,
     log_id: uuid.UUID | None = None,
+    client_elapsed_days: float | None = None,
+    commit: bool = True,
 ) -> ReviewResponse:
     """Apply FSRS v6 review update for (user_id, item_id) and persist review_log."""
     review_time = reviewed_at or datetime.now(timezone.utc)
@@ -116,7 +118,8 @@ async def record_review(
     state = state_res.scalar_one_or_none()
 
     last_review_at: datetime | None = None
-    if state is None:
+    is_new_state = state is None
+    if is_new_state:
         state = UserMemoryState(
             user_id=user_id,
             item_id=item_id,
@@ -131,12 +134,18 @@ async def record_review(
     else:
         last_log_res = await db.execute(
             select(ReviewLog)
-            .where(ReviewLog.state_id == state.state_id)
+            .where(
+                ReviewLog.state_id == state.state_id,
+                ReviewLog.reviewed_at <= review_time,
+            )
             .order_by(ReviewLog.reviewed_at.desc())
             .limit(1)
         )
         last_log = last_log_res.scalar_one_or_none()
-        last_review_at = last_log.reviewed_at if last_log is not None else state.updated_at
+        if last_log is not None:
+            last_review_at = last_log.reviewed_at
+        elif client_elapsed_days is None:
+            last_review_at = state.updated_at
 
     fsrs_out = ai_registry.fsrs_scheduler.review(
         difficulty=state.difficulty,
@@ -146,25 +155,45 @@ async def record_review(
         rating=rating,
         weights=state.fsrs_weights,
     )
+    effective_elapsed = (
+        round(float(client_elapsed_days), 4)
+        if (last_review_at is None and client_elapsed_days is not None and client_elapsed_days > 0.0)
+        else fsrs_out.elapsed_days
+    )
 
-    state.difficulty = fsrs_out.difficulty
-    state.stability = fsrs_out.stability
-    state.retrievability = fsrs_out.retrievability
-    state.due_date = fsrs_out.due_date
-    state.fsrs_weights = fsrs_out.weights
-    state.updated_at = review_time
+    is_latest = is_new_state
+    if not is_new_state:
+        if state.updated_at is None:
+            is_latest = True
+        else:
+            existing_updated = state.updated_at
+            if existing_updated.tzinfo is None:
+                existing_updated = existing_updated.replace(tzinfo=timezone.utc)
+            is_latest = review_time >= existing_updated
+
+    # Never overwrite newer DSR state when an older offline review arrives out-of-order
+    if is_latest:
+        state.difficulty = fsrs_out.difficulty
+        state.stability = fsrs_out.stability
+        state.retrievability = fsrs_out.retrievability
+        state.due_date = fsrs_out.due_date
+        state.fsrs_weights = fsrs_out.weights
+        state.updated_at = review_time
 
     log = ReviewLog(
         log_id=log_id or uuid.uuid4(),
         state_id=state.state_id,
         user_id=user_id,
         rating=rating,
-        elapsed_days=fsrs_out.elapsed_days,
+        elapsed_days=effective_elapsed,
         reviewed_at=review_time,
     )
     db.add(log)
-    await db.commit()
-    await db.refresh(state)
+    if commit:
+        await db.commit()
+        await db.refresh(state)
+    else:
+        await db.flush()
 
     return ReviewResponse(
         log_id=log.log_id,

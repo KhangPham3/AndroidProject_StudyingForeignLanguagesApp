@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.models.enums import UserRole
 from app.schemas.assignment import AssignmentOut
@@ -29,7 +29,7 @@ def parse_csv_codes(raw: str | None) -> list[str]:
 class RegisterRequest(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     email: EmailStr
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=6, max_length=72)
     full_name: str = Field(min_length=1, max_length=255)
     current_level: str = Field(default="A1", max_length=50)
     birth_date: date | None = None
@@ -39,11 +39,18 @@ class RegisterRequest(BaseModel):
     target_level: str = Field(default="B2", max_length=100)
     learning_goal: str | None = Field(default=None, max_length=255)
 
+    @field_validator("password")
+    @classmethod
+    def validate_password_utf8_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Mật khẩu không được vượt quá 72 byte (UTF-8).")
+        return value
+
 
 class LoginRequest(BaseModel):
     username: str | None = Field(default=None, min_length=1, max_length=255)
     email: str | None = Field(default=None, min_length=1, max_length=255)
-    password: str = Field(min_length=1)
+    password: str = Field(min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def validate_identifier(self) -> "LoginRequest":
@@ -132,3 +139,13 @@ class UserAdminUpdateRequest(BaseModel):
     role: UserRole | None = None
     is_active: bool | None = None
     current_level: str | None = Field(default=None, max_length=50)
+
+    @field_validator("current_level")
+    @classmethod
+    def validate_cefr_level(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if normalized not in ("A1", "A2", "B1", "B2", "C1", "C2"):
+            raise ValueError("current_level phải thuộc tập CEFR: A1, A2, B1, B2, C1, C2.")
+        return normalized

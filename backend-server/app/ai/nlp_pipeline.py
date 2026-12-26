@@ -56,13 +56,30 @@ def compute_calibrated_writing_score(
     """Compute calibrated Writing rubric score (0..100) from semantics, grammar, lexicon, and length."""
     tokens = re.findall(r"[A-Za-z']+", student_answer.lower())
     word_count = len(tokens)
-    unique_ratio = (len(set(tokens)) / word_count) if word_count > 0 else 0.0
+    if word_count <= 0:
+        return 0.0, {
+            "word_count": 0,
+            "lexical_diversity": 0.0,
+            "semantic_score": 0.0,
+            "grammar_score": 0.0,
+            "length_score": 0.0,
+            "lexical_score": 0.0,
+            "grammar_penalty": 0.0,
+            "non_english_warning": "Không phát hiện từ tiếng Anh hợp lệ trong bài viết.",
+        }
+
+    non_space_chars = [ch for ch in student_answer if not ch.isspace()]
+    non_ascii_count = sum(1 for ch in non_space_chars if ord(ch) > 127)
+    non_ascii_ratio = (non_ascii_count / len(non_space_chars)) if non_space_chars else 0.0
+    non_english_warning: str | None = None
+    if non_ascii_ratio > 0.25:
+        non_english_warning = "Phát hiện nhiều ký tự không phải tiếng Anh/emoji. Điểm số đã được điều chỉnh."
+
+    unique_ratio = len(set(tokens)) / word_count
 
     min_words = int(reference_answers.get("min_words", 60))
     max_words = int(reference_answers.get("max_words", 200))
-    if word_count <= 0:
-        length_score = 0.0
-    elif word_count < min_words:
+    if word_count < min_words:
         length_score = max(20.0, (word_count / max(1, min_words)) * 85.0)
     elif word_count <= max_words:
         length_score = 95.0
@@ -83,8 +100,12 @@ def compute_calibrated_writing_score(
     else:
         raw_score = 0.45 * semantic_score + 0.30 * grammar_score + 0.15 * length_score + 0.10 * lexical_score
 
+    if non_english_warning is not None:
+        ascii_scale = max(0.15, 1.0 - non_ascii_ratio)
+        raw_score *= ascii_scale
+
     final_score = round(max(0.0, min(100.0, raw_score)), 1)
-    breakdown = {
+    breakdown: dict[str, Any] = {
         "word_count": word_count,
         "lexical_diversity": round(unique_ratio, 3),
         "semantic_score": round(semantic_score, 1),
@@ -93,6 +114,8 @@ def compute_calibrated_writing_score(
         "lexical_score": round(lexical_score, 1),
         "grammar_penalty": grammar_penalty,
     }
+    if non_english_warning is not None:
+        breakdown["non_english_warning"] = non_english_warning
     return final_score, breakdown
 
 

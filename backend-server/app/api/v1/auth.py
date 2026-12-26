@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.rate_limit import rate_limit
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.enums import UserRole
 from app.models.models import User
@@ -23,7 +24,12 @@ from app.services.placement_service import CEFR_ORDER, build_personalized_recomm
 router = APIRouter(tags=["Auth & Users"])
 
 
-@router.post("/auth/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/auth/register",
+    response_model=UserOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("auth_register", limit=15, window_seconds=60))],
+)
 async def register_learner(payload: RegisterRequest, db: AsyncSession = Depends(get_db)) -> User:
     """Register a new LEARNER account with username, email, full name, password, and optional profile."""
     username = payload.username.strip().lower()
@@ -73,7 +79,11 @@ async def register_learner(payload: RegisterRequest, db: AsyncSession = Depends(
     return user
 
 
-@router.post("/auth/login", response_model=TokenResponse)
+@router.post(
+    "/auth/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("auth_login", limit=30, window_seconds=60))],
+)
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     """Authenticate user by username (primary) or email (fallback) and issue JWT access token."""
     ident = payload.login_identifier

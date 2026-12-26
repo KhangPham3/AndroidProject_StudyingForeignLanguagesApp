@@ -104,4 +104,5 @@ async def run_startup_migrations() -> None:
             )
             logger.info("Startup PostgreSQL migrations completed successfully.")
     except Exception as exc:
-        logger.warning("Startup migration skipped/failed (%s)", exc)
+        logger.error("Startup migration failed: %s", exc, exc_info=True)
+        raise

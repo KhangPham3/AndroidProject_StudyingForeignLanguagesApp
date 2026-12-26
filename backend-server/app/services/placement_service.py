@@ -620,12 +620,18 @@ async def get_latest_placement_for_user(db: AsyncSession, user: User) -> Placeme
     )
 
 
-async def list_all_placement_results(db: AsyncSession) -> list[PlacementAdminRecordOut]:
+async def list_all_placement_results(
+    db: AsyncSession,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[PlacementAdminRecordOut]:
     res = await db.execute(
         select(Submission, User)
         .join(User, Submission.user_id == User.user_id)
         .where(Submission.assignment_id == PLACEMENT_ASSIGNMENT_ID)
         .order_by(Submission.submitted_at.desc())
+        .offset(offset)
+        .limit(limit)
     )
     rows = res.all()
     records: list[PlacementAdminRecordOut] = []

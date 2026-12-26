@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # Celery eager execution for local testing without Redis broker
     CELERY_TASK_ALWAYS_EAGER: bool = False
 
+    # CORS (comma-separated origins; "*" disables allow_credentials)
+    CORS_ALLOW_ORIGINS: str = "http://localhost:8501,http://127.0.0.1:8501"
+
+    # Rate limiting (toggleable for automated tests)
+    DISABLE_RATE_LIMIT: bool = False
+
 
 @lru_cache
 def get_settings() -> Settings:
