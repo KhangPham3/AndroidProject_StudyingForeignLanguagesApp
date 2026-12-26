@@ -231,6 +231,35 @@ class AdminViewModel(
         }
     }
 
+    fun updateLearningItem(
+        itemId: String,
+        contentText: String,
+        ipaTranscription: String,
+        difficultyLevel: String,
+        topicTag: String,
+    ) {
+        if (contentText.isBlank() || ipaTranscription.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập câu tiếng Anh và phiên âm IPA.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
+            val res = adminRepository.updateLearningItem(
+                itemId = itemId,
+                contentText = contentText.trim(),
+                ipaTranscription = ipaTranscription.trim(),
+                difficultyLevel = difficultyLevel,
+                topicTag = topicTag.ifBlank { "general" }.trim(),
+            )
+            res.onSuccess {
+                _uiState.update { it.copy(statusMessage = "Đã cập nhật thẻ học IPA.") }
+                refreshAll()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
+            }
+        }
+    }
+
     fun deleteLearningItem(itemId: String) {
         viewModelScope.launch {
             val res = adminRepository.deleteLearningItem(itemId)

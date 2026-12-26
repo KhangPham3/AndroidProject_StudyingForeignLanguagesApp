@@ -1,5 +1,6 @@
 package com.dnc.ailang.presentation.placement
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -92,6 +93,10 @@ fun PlacementTestScreen(
             soundManager?.play(UiSoundCue.SUCCESS)
         }
         wasSubmitting = uiState.isSubmitting
+    }
+
+    BackHandler(enabled = uiState.isTakingTest) {
+        viewModel.cancelTest()
     }
 
     AnimatedContent(

@@ -140,26 +140,32 @@ fun AdminDashboardScreen(
                     ) {
                         AppBrandBadge(size = 34.dp, cornerRadius = 10.dp)
                         Column {
+                            Text(
+                                text = if (isAdmin) "Quản trị Hệ thống" else "Cổng Giảng viên",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    text = if (isAdmin) "Quản trị Hệ thống" else "Cổng Giảng viên",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
                                 SoftPill(
                                     text = if (isAdmin) "ADMIN" else "LECTURER",
                                     backgroundColor = if (isAdmin) AilangPalette.SoftCobaltBg else AilangPalette.SoftSkyBg,
                                     textColor = if (isAdmin) AilangPalette.Cobalt else AilangPalette.SkyInk,
+                                    singleLine = true,
                                 )
-                            }
-                            if (!fullName.isNullOrBlank()) {
-                                Text(
-                                    text = fullName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AilangPalette.MutedSlate,
-                                )
+                                if (!fullName.isNullOrBlank()) {
+                                    Text(
+                                        text = fullName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AilangPalette.MutedSlate,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -321,6 +327,7 @@ fun AdminDashboardScreen(
                         onUpdateAssignment = viewModel::updateAssignment,
                         onDeleteAssignment = viewModel::deleteAssignment,
                         onCreateLearningItem = viewModel::createLearningItem,
+                        onUpdateLearningItem = viewModel::updateLearningItem,
                         onDeleteLearningItem = viewModel::deleteLearningItem,
                     )
                         3 -> if (isAdmin) {
@@ -371,12 +378,17 @@ private fun OverviewTab(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val totalApproved = ag?.totalApproved ?: 0
                 val rate = ag?.agreementRatePercent ?: 0.0
                 KpiCard(
                     title = "Đồng thuận",
-                    value = ag?.let { "%.1f%%".format(it.agreementRatePercent) } ?: "—",
-                    subtitle = "Mục tiêu ≥ 85%",
-                    accent = if (rate >= 85.0) AilangPalette.Mint else AilangPalette.Amber,
+                    value = if (totalApproved > 0) "%.1f%%".format(rate) else "—",
+                    subtitle = if (totalApproved > 0) "Mục tiêu ≥ 85%" else "Chưa có dữ liệu",
+                    accent = when {
+                        totalApproved == 0 -> AilangPalette.MutedSlate
+                        rate >= 85.0 -> AilangPalette.Mint
+                        else -> AilangPalette.Amber
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 KpiCard(
@@ -572,6 +584,7 @@ private fun CoGradingTab(
                     CoGradingSubmissionCard(
                         submission = sub,
                         assignment = assignmentMap[sub.assignmentId],
+                        isMutating = uiState.isLoading,
                         onApprove = onApprove,
                     )
                 }
@@ -592,6 +605,7 @@ private fun CoGradingTab(
                     PlacementAdjustCard(
                         record = rec,
                         allAssignments = uiState.assignments,
+                        isMutating = uiState.isLoading,
                         onAdjust = onAdjustPlacement,
                     )
                 }
@@ -605,6 +619,7 @@ private fun CoGradingTab(
 private fun PlacementAdjustCard(
     record: PlacementAdminRecord,
     allAssignments: List<Assignment>,
+    isMutating: Boolean,
     onAdjust: (submissionId: String, adjustedLevel: String, lecturerNote: String, recommendedIds: List<String>?) -> Unit,
 ) {
     var selectedLevel by remember(record.submissionId, record.currentLevel) {
@@ -718,6 +733,7 @@ private fun PlacementAdjustCard(
                     selectedAssignIds.takeIf { it.isNotEmpty() }?.toList(),
                 )
             },
+            enabled = !isMutating,
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Cobalt),
             modifier = Modifier.fillMaxWidth(),
@@ -731,6 +747,7 @@ private fun PlacementAdjustCard(
 private fun CoGradingSubmissionCard(
     submission: Submission,
     assignment: Assignment?,
+    isMutating: Boolean,
     onApprove: (submissionId: String, score: Double, feedback: String) -> Unit,
 ) {
     var scoreText by remember(submission.submissionId, submission.aiScore) {
@@ -839,6 +856,7 @@ private fun CoGradingSubmissionCard(
                         onApprove(submission.submissionId, parsed, feedbackText)
                     }
                 },
+                enabled = !isMutating,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Mint),
                 modifier = Modifier.fillMaxWidth(),
@@ -851,6 +869,16 @@ private fun CoGradingSubmissionCard(
     }
 }
 
+private fun extractReferencePreview(asg: Assignment): String = runCatching {
+    val obj = JsonParser.parseString(asg.referenceAnswersJson).asJsonObject
+    when (asg.skillType) {
+        SkillType.SPEAKING -> obj.get("expected_text")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        SkillType.LISTENING, SkillType.READING -> obj.getAsJsonArray("accepted_answers")
+            ?.firstOrNull()?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        SkillType.WRITING -> obj.get("topic")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+    }
+}.getOrDefault("")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContentTab(
@@ -859,11 +887,13 @@ private fun ContentTab(
     onUpdateAssignment: (String, SkillType, String, String, String, String, String, String) -> Unit,
     onDeleteAssignment: (String) -> Unit,
     onCreateLearningItem: (String, String, String, String) -> Unit,
+    onUpdateLearningItem: (String, String, String, String, String) -> Unit,
     onDeleteLearningItem: (String) -> Unit,
 ) {
     var contentMode by remember { mutableIntStateOf(0) } // 0 = Bài tập, 1 = Thẻ IPA
     var showCreateForm by remember { mutableStateOf(false) }
     var editingAssignmentId by remember { mutableStateOf<String?>(null) }
+    var editingLearningItemId by remember { mutableStateOf<String?>(null) }
 
     var skill by remember { mutableStateOf(SkillType.WRITING) }
     var level by remember { mutableStateOf("B1") }
@@ -879,6 +909,7 @@ private fun ContentTab(
 
     fun resetAssignmentForm() {
         editingAssignmentId = null
+        editingLearningItemId = null
         skill = SkillType.WRITING
         level = "B1"
         title = ""
@@ -886,6 +917,9 @@ private fun ContentTab(
         refText = ""
         exerciseType = ""
         tagsCsv = ""
+        itemText = ""
+        itemIpa = ""
+        itemTopic = "general"
     }
 
     LazyColumn(
@@ -946,6 +980,7 @@ private fun ContentTab(
                 SoftCard {
                     Text(
                         text = when {
+                            contentMode == 1 && editingLearningItemId != null -> "Chỉnh sửa Thẻ IPA"
                             contentMode == 1 -> "Thêm Thẻ IPA mới"
                             editingAssignmentId != null -> "Chỉnh sửa Bài tập & Tag"
                             else -> "Thêm Bài tập mới"
@@ -1039,6 +1074,7 @@ private fun ContentTab(
                                     resetAssignmentForm()
                                     showCreateForm = false
                                 },
+                                enabled = !uiState.isLoading,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -1076,13 +1112,20 @@ private fun ContentTab(
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
                             onClick = {
-                                onCreateLearningItem(itemText, itemIpa, level, itemTopic)
-                                itemText = ""; itemIpa = ""; showCreateForm = false
+                                val editItemId = editingLearningItemId
+                                if (editItemId == null) {
+                                    onCreateLearningItem(itemText, itemIpa, level, itemTopic)
+                                } else {
+                                    onUpdateLearningItem(editItemId, itemText, itemIpa, level, itemTopic)
+                                }
+                                resetAssignmentForm()
+                                showCreateForm = false
                             },
+                            enabled = !uiState.isLoading,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Lưu thẻ IPA")
+                            Text(if (editingLearningItemId == null) "Lưu thẻ IPA" else "Cập nhật thẻ IPA")
                         }
                     }
                 }
@@ -1126,7 +1169,7 @@ private fun ContentTab(
                             prompt = asg.contentPrompt
                             exerciseType = asg.exerciseType
                             tagsCsv = asg.tags.joinToString(", ")
-                            refText = ""
+                            refText = extractReferencePreview(asg)
                             showCreateForm = true
                         }) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Chỉnh sửa", tint = AilangPalette.Cobalt)
@@ -1158,6 +1201,16 @@ private fun ContentTab(
                                 fontFamily = IpaFontFamily,
                                 color = AilangPalette.SkyInk,
                             )
+                        }
+                        IconButton(onClick = {
+                            editingLearningItemId = li.itemId
+                            itemText = li.contentText
+                            itemIpa = li.ipaTranscription
+                            level = li.difficultyLevel
+                            itemTopic = li.topicTag
+                            showCreateForm = true
+                        }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Chỉnh sửa", tint = AilangPalette.Cobalt)
                         }
                         IconButton(onClick = { onDeleteLearningItem(li.itemId) }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = AilangPalette.Coral)

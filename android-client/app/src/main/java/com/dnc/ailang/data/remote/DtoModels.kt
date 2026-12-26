@@ -101,6 +101,7 @@ data class ReviewRequestDto(
     @SerializedName("item_id") val itemId: String,
     val rating: Int,
     @SerializedName("reviewed_at") val reviewedAt: String? = null,
+    @SerializedName("log_id") val logId: String? = null,
 )
 
 data class ReviewResponseDto(
@@ -155,6 +156,7 @@ data class AssignmentDto(
 data class SubmissionCreateDto(
     @SerializedName("assignment_id") val assignmentId: String,
     @SerializedName("student_answer") val studentAnswer: String,
+    @SerializedName("submission_id") val submissionId: String? = null,
 )
 
 data class SubmissionAcceptedDto(
@@ -207,6 +209,14 @@ data class LearningItemCreateDto(
     @SerializedName("sample_audio_url") val sampleAudioUrl: String? = null,
     @SerializedName("difficulty_level") val difficultyLevel: String,
     @SerializedName("topic_tag") val topicTag: String,
+)
+
+data class LearningItemUpdateDto(
+    @SerializedName("content_text") val contentText: String? = null,
+    @SerializedName("ipa_transcription") val ipaTranscription: String? = null,
+    @SerializedName("sample_audio_url") val sampleAudioUrl: String? = null,
+    @SerializedName("difficulty_level") val difficultyLevel: String? = null,
+    @SerializedName("topic_tag") val topicTag: String? = null,
 )
 
 data class UserAdminUpdateDto(

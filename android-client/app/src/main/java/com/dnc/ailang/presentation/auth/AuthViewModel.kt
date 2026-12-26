@@ -36,6 +36,9 @@ class AuthViewModel(
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var manualLogoutInProgress: Boolean = false
+
     init {
         val cachedToken = authRepository.getCachedToken()
         val hasValid = authRepository.hasValidSession()
@@ -57,6 +60,9 @@ class AuthViewModel(
         }
         viewModelScope.launch {
             authRepository.sessionExpiredEvents.collect { reason ->
+                if (manualLogoutInProgress || !_uiState.value.isAuthenticated) {
+                    return@collect
+                }
                 val saved = authRepository.loadRememberedCredentials()
                 _uiState.value = AuthUiState(
                     isAuthenticated = false,
@@ -121,6 +127,7 @@ class AuthViewModel(
     }
 
     fun login(username: String, password: String, rememberMe: Boolean) {
+        manualLogoutInProgress = false
         val trimmedId = username.trim()
         if (trimmedId.length < 3) {
             _uiState.update {
@@ -165,6 +172,7 @@ class AuthViewModel(
     }
 
     fun register(username: String, email: String, password: String, fullName: String) {
+        manualLogoutInProgress = false
         val trimmedName = fullName.trim()
         val trimmedUsername = username.trim()
         val trimmedEmail = email.trim()
@@ -203,16 +211,21 @@ class AuthViewModel(
     }
 
     fun logout() {
+        manualLogoutInProgress = true
+        val saved = authRepository.loadRememberedCredentials()
+        val serverUrl = authRepository.getServerUrl()
+        _uiState.value = AuthUiState(
+            isAuthenticated = false,
+            savedRememberMe = saved.rememberMe,
+            savedUsername = saved.username,
+            savedPassword = saved.password,
+            serverUrl = serverUrl,
+            errorMessage = null,
+            serverMessage = null,
+        )
         viewModelScope.launch {
             authRepository.logout()
-            val saved = authRepository.loadRememberedCredentials()
-            _uiState.value = AuthUiState(
-                isAuthenticated = false,
-                savedRememberMe = saved.rememberMe,
-                savedUsername = saved.username,
-                savedPassword = saved.password,
-                serverUrl = authRepository.getServerUrl(),
-            )
+            _uiState.update { it.copy(errorMessage = null, serverMessage = null) }
         }
     }
 

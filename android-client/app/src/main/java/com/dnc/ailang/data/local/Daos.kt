@@ -17,6 +17,9 @@ interface LearningDao {
     @Query("SELECT * FROM user_memory_states WHERE userId = :userId AND itemId = :itemId LIMIT 1")
     suspend fun getMemoryStateByItem(userId: String, itemId: String): UserMemoryStateEntity?
 
+    @Query("SELECT COUNT(*) FROM review_logs WHERE userId = :userId AND isSynced = 0")
+    fun observePendingReviewCountForUser(userId: String): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM review_logs WHERE isSynced = 0")
     fun observePendingReviewCount(): Flow<Int>
 
@@ -32,11 +35,17 @@ interface LearningDao {
     @Query("SELECT * FROM review_logs WHERE isSynced = 0 ORDER BY reviewedAt ASC")
     suspend fun getUnsyncedReviewLogs(): List<ReviewLogEntity>
 
+    @Query("SELECT * FROM review_logs WHERE userId = :userId AND isSynced = 0 ORDER BY reviewedAt ASC")
+    suspend fun getUnsyncedReviewLogsForUser(userId: String): List<ReviewLogEntity>
+
     @Query("UPDATE review_logs SET isSynced = 1 WHERE logId IN (:logIds)")
     suspend fun markReviewLogsSynced(logIds: List<String>)
 
     @Query("DELETE FROM user_memory_states")
     suspend fun clearMemoryStates()
+
+    @Query("DELETE FROM review_logs WHERE isSynced = 1")
+    suspend fun clearSyncedReviewLogs()
 
     @Query("DELETE FROM review_logs")
     suspend fun clearReviewLogs()
@@ -70,6 +79,9 @@ interface AssignmentDao {
 
     @Query("SELECT * FROM submissions WHERE isSynced = 0 ORDER BY submittedAt ASC")
     suspend fun getUnsyncedSubmissions(): List<SubmissionEntity>
+
+    @Query("SELECT * FROM submissions WHERE userId = :userId AND isSynced = 0 ORDER BY submittedAt ASC")
+    suspend fun getUnsyncedSubmissionsForUser(userId: String): List<SubmissionEntity>
 
     @Query("UPDATE submissions SET isSynced = 1 WHERE submissionId IN (:submissionIds)")
     suspend fun markSubmissionsSynced(submissionIds: List<String>)

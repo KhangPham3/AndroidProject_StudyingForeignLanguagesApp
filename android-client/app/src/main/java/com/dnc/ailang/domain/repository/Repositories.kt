@@ -107,6 +107,13 @@ interface AdminRepository {
         difficultyLevel: String,
         topicTag: String,
     ): Result<LearningItem>
+    suspend fun updateLearningItem(
+        itemId: String,
+        contentText: String,
+        ipaTranscription: String,
+        difficultyLevel: String,
+        topicTag: String,
+    ): Result<LearningItem>
     suspend fun deleteLearningItem(itemId: String): Result<Unit>
     suspend fun getUsers(): Result<List<User>>
     suspend fun updateUser(

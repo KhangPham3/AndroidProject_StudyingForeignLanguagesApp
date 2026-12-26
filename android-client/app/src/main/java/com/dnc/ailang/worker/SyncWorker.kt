@@ -17,15 +17,17 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as AilangApplication
-        if (app.tokenStore.getToken().isNullOrBlank()) {
+        val token = app.tokenStore.getToken()
+        val userId = app.tokenStore.getUserId()
+        if (token.isNullOrBlank() || userId.isNullOrBlank()) {
             return Result.success()
         }
 
         val learningDao = app.database.learningDao()
         val assignmentDao = app.database.assignmentDao()
 
-        val unsyncedLogs = learningDao.getUnsyncedReviewLogs()
-        val unsyncedSubs = assignmentDao.getUnsyncedSubmissions()
+        val unsyncedLogs = learningDao.getUnsyncedReviewLogsForUser(userId)
+        val unsyncedSubs = assignmentDao.getUnsyncedSubmissionsForUser(userId)
         if (unsyncedLogs.isEmpty() && unsyncedSubs.isEmpty()) {
             return Result.success()
         }
@@ -53,7 +55,14 @@ class SyncWorker(
         return runCatching {
             val resp = app.apiService.syncBatch(payload)
             if (!resp.isSuccessful || resp.body() == null) {
-                app.serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+                val code = resp.code()
+                if (code in 400..499 && code != 429) {
+                    // Permanent client/auth error: do not spin WorkManager retry loops
+                    return Result.failure()
+                }
+                if (com.dnc.ailang.BuildConfig.DEBUG) {
+                    app.serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+                }
                 return Result.retry()
             }
             val body = resp.body()!!
@@ -86,7 +95,9 @@ class SyncWorker(
             app.studyRepository.refreshDailyPlan()
             Result.success()
         }.getOrElse {
-            app.serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+            if (com.dnc.ailang.BuildConfig.DEBUG) {
+                app.serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+            }
             Result.retry()
         }
     }

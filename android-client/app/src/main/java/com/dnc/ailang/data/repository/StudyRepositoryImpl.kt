@@ -94,11 +94,28 @@ class StudyRepositoryImpl(
                 error("Failed to fetch daily plan (${resp.code()})")
             }
             val list = resp.body()!!
-            val keepItemIds = list.map { it.item.itemId }
-            if (keepItemIds.isEmpty()) {
-                learningDao.clearLearningItems()
-            } else {
-                learningDao.deleteLearningItemsNotIn(keepItemIds)
+            // Fetch full catalog so reviewed cards (due_date > NOW()) are not deleted from Room
+            val catalogResp = runCatching { apiService.getLearningItems() }.getOrNull()
+            if (catalogResp != null && catalogResp.isSuccessful && catalogResp.body() != null) {
+                val allItems = catalogResp.body()!!
+                val keepItemIds = allItems.map { it.itemId }
+                if (keepItemIds.isEmpty()) {
+                    learningDao.clearLearningItems()
+                } else {
+                    learningDao.deleteLearningItemsNotIn(keepItemIds)
+                }
+                learningDao.upsertLearningItems(
+                    allItems.map {
+                        LearningItemEntity(
+                            itemId = it.itemId,
+                            contentText = it.contentText,
+                            ipaTranscription = it.ipaTranscription,
+                            sampleAudioUrl = it.sampleAudioUrl,
+                            difficultyLevel = it.difficultyLevel,
+                            topicTag = it.topicTag,
+                        )
+                    }
+                )
             }
             learningDao.upsertLearningItems(
                 list.map {
@@ -154,7 +171,14 @@ class StudyRepositoryImpl(
 
                 // 2. Attempt immediate online sync; if offline, enqueue WorkManager SyncWorker
                 val syncedOnline = runCatching {
-                    val resp = apiService.submitReview(ReviewRequestDto(itemId, rating.value, nowIso))
+                    val resp = apiService.submitReview(
+                        ReviewRequestDto(
+                            itemId = itemId,
+                            rating = rating.value,
+                            reviewedAt = nowIso,
+                            logId = logId,
+                        )
+                    )
                     if (resp.isSuccessful && resp.body() != null) {
                         val r = resp.body()!!
                         learningDao.markReviewLogsSynced(listOf(logId))

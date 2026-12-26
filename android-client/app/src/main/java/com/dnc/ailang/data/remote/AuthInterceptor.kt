@@ -40,16 +40,22 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
         }
 
         val response = chain.proceed(request)
-        if (response.code != 401 || isAuthEndpoint) {
+        if (response.code != 401 || isAuthEndpoint || usedToken.isNullOrBlank()) {
             return response
         }
 
-        val recoveredToken = synchronized(refreshLock) {
+        val (recoveredToken, sessionStillActive) = synchronized(refreshLock) {
             val latestToken = tokenStore.getToken()
-            if (!latestToken.isNullOrBlank() && latestToken != usedToken && tokenStore.isTokenValid()) {
-                return@synchronized latestToken
+            if (latestToken.isNullOrBlank()) {
+                // User logged out manually while this request was in-flight; suppress expiry warning
+                return@synchronized null to false
             }
-            attemptSilentRelogin()
+            if (latestToken != usedToken && tokenStore.isTokenValid()) {
+                return@synchronized latestToken to true
+            }
+            val versionSnapshot = tokenStore.currentSessionVersion()
+            val refreshed = attemptSilentRelogin(versionSnapshot)
+            refreshed to (tokenStore.currentSessionVersion() >= versionSnapshot && !tokenStore.getToken().isNullOrBlank())
         }
 
         return if (!recoveredToken.isNullOrBlank()) {
@@ -59,12 +65,14 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
                 .build()
             chain.proceed(retryReq)
         } else {
-            tokenStore.notifySessionExpired()
+            if (sessionStillActive && !tokenStore.getToken().isNullOrBlank()) {
+                tokenStore.notifySessionExpired()
+            }
             response
         }
     }
 
-    private fun attemptSilentRelogin(): String? {
+    private fun attemptSilentRelogin(expectedSessionVersion: Long): String? {
         val saved = tokenStore.loadRememberedCredentials()
         if (!saved.rememberMe || saved.username.isBlank() || saved.password.isBlank()) {
             return null
@@ -85,7 +93,8 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
                 val accessToken = root.get("access_token")?.asString?.takeIf { it.isNotBlank() }
                     ?: return@use null
                 val userObj = root.getAsJsonObject("user") ?: return@use null
-                tokenStore.saveAuth(
+                val savedOk = tokenStore.saveAuthIfVersionMatches(
+                    expectedVersion = expectedSessionVersion,
                     token = accessToken,
                     userId = userObj.get("user_id")?.asString.orEmpty(),
                     fullName = userObj.get("full_name")?.asString.orEmpty(),
@@ -94,7 +103,7 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
                     currentLevel = userObj.get("current_level")?.asString ?: "A1",
                     targetLevel = userObj.get("target_level")?.asString ?: "B2",
                 )
-                accessToken
+                if (savedOk) accessToken else null
             }
         }.getOrNull()
     }

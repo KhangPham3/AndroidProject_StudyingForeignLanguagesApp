@@ -94,6 +94,12 @@ interface ApiService {
     @POST("api/v1/admin/learning-items")
     suspend fun createAdminLearningItem(@Body body: LearningItemCreateDto): Response<LearningItemDto>
 
+    @PUT("api/v1/admin/learning-items/{item_id}")
+    suspend fun updateAdminLearningItem(
+        @Path("item_id") itemId: String,
+        @Body body: LearningItemUpdateDto,
+    ): Response<LearningItemDto>
+
     @DELETE("api/v1/admin/learning-items/{item_id}")
     suspend fun deleteAdminLearningItem(@Path("item_id") itemId: String): Response<Unit>
 

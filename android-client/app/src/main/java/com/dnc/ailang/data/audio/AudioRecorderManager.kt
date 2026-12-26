@@ -1,7 +1,11 @@
 package com.dnc.ailang.data.audio
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +19,7 @@ import kotlin.math.sqrt
  * Captures raw PCM 16-bit, Mono, 16,000 Hz audio and emits exact 30ms chunks
  * (960 bytes/chunk) matching the FastAPI WebSocket speech contract.
  */
-class AudioRecorderManager {
+class AudioRecorderManager(private val context: Context? = null) {
     companion object {
         const val SAMPLE_RATE_HZ = 16000
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
@@ -55,22 +59,52 @@ class AudioRecorderManager {
             return@withContext
         }
         val bufferSize = maxOf(minBufSize, CHUNK_BYTES_30MS * 8)
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            SAMPLE_RATE_HZ,
-            CHANNEL_CONFIG,
-            AUDIO_FORMAT,
-            bufferSize,
-        )
+        val recorder = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                SAMPLE_RATE_HZ,
+                CHANNEL_CONFIG,
+                AUDIO_FORMAT,
+                bufferSize,
+            )
+        } catch (se: SecurityException) {
+            onError("Ứng dụng chưa được cấp quyền sử dụng micro.")
+            return@withContext
+        } catch (iae: IllegalArgumentException) {
+            onError("Cấu hình thu âm không được hỗ trợ trên thiết bị này.")
+            return@withContext
+        }
 
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
+            runCatching { recorder.release() }
             onError("Không thể khởi tạo micro (AudioRecord)")
             return@withContext
         }
 
         clearRecordedPcm()
         isRecording = true
+        val audioManager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val focusRequest = audioManager?.let { mgr ->
+            runCatching {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener { change ->
+                        if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                        ) {
+                            isRecording = false
+                        }
+                    }
+                    .build()
+                mgr.requestAudioFocus(req)
+                req
+            }.getOrNull()
+        }
         val chunkBuffer = ByteArray(CHUNK_BYTES_30MS)
         var filled = 0
         var totalChunks = 0
@@ -80,7 +114,15 @@ class AudioRecorderManager {
         var triggeredAutoStop = false
 
         try {
-            recorder.startRecording()
+            try {
+                recorder.startRecording()
+            } catch (se: SecurityException) {
+                onError("Không có quyền truy cập micro để bắt đầu ghi âm.")
+                return@withContext
+            } catch (ise: IllegalStateException) {
+                onError("Micro đang bận bởi ứng dụng khác.")
+                return@withContext
+            }
             while (coroutineContext.isActive && isRecording) {
                 val read = recorder.read(chunkBuffer, filled, CHUNK_BYTES_30MS - filled)
                 if (read > 0) {
@@ -140,7 +182,10 @@ class AudioRecorderManager {
             isRecording = false
             onAmplitude(0f)
             runCatching { recorder.stop() }
-            recorder.release()
+            runCatching { recorder.release() }
+            focusRequest?.let { req ->
+                runCatching { audioManager?.abandonAudioFocusRequest(req) }
+            }
             if (triggeredAutoStop) {
                 onAutoStop()
             }

@@ -71,8 +71,17 @@ class AilangApplication : Application() {
         database = AilangDatabase.getInstance(this)
         serverAutoDiscoverer = ServerAutoDiscoverer(tokenStore)
 
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BASIC
+        val logging = HttpLoggingInterceptor { msg ->
+            val sanitized = msg
+                .replace(Regex("(?i)(Authorization:\\s*Bearer\\s+)\\S+"), "$1<redacted>")
+                .replace(Regex("([?&]token=)[^&\\s]+"), "$1<redacted>")
+            android.util.Log.d("EFE-HTTP", sanitized)
+        }.apply {
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BASIC
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
         }
         okHttpClient = OkHttpClient.Builder()
             .addInterceptor(DynamicBaseUrlInterceptor(tokenStore, serverAutoDiscoverer))
@@ -96,7 +105,7 @@ class AilangApplication : Application() {
         uiSoundManager = UiSoundManager(uiPreferencesStore)
         ttsManager = AmericanTtsManager(this)
         ttsManager.setBaseSpeechRate(uiPreferencesStore.preferences.value.ttsSpeechRate)
-        pcmAudioPlayer = PcmAudioPlayer()
+        pcmAudioPlayer = PcmAudioPlayer(this)
 
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         appScope.launch {
@@ -105,15 +114,17 @@ class AilangApplication : Application() {
             }
         }
 
-        authRepository = AuthRepositoryImpl(apiService, tokenStore, database, serverAutoDiscoverer)
+        authRepository = AuthRepositoryImpl(this, apiService, tokenStore, database, serverAutoDiscoverer)
         studyRepository = StudyRepositoryImpl(this, apiService, database.learningDao(), tokenStore, serverAutoDiscoverer)
         assignmentRepository = AssignmentRepositoryImpl(this, apiService, database.assignmentDao(), tokenStore, serverAutoDiscoverer)
         adminRepository = AdminRepositoryImpl(apiService, serverAutoDiscoverer)
         placementRepository = PlacementRepositoryImpl(apiService, serverAutoDiscoverer)
 
-        // Warm-discover reachable backend on emulator host or Wi-Fi LAN silently in background
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            serverAutoDiscoverer.discoverAndSave()
+        // Warm-discover reachable backend on emulator host or Wi-Fi LAN silently in background (debug only)
+        if (BuildConfig.DEBUG) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                serverAutoDiscoverer.discoverAndSave()
+            }
         }
     }
 }

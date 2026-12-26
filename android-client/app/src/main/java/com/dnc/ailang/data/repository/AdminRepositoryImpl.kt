@@ -6,6 +6,7 @@ import com.dnc.ailang.data.remote.AssignmentCreateDto
 import com.dnc.ailang.data.remote.AssignmentDto
 import com.dnc.ailang.data.remote.AssignmentUpdateDto
 import com.dnc.ailang.data.remote.LearningItemCreateDto
+import com.dnc.ailang.data.remote.LearningItemUpdateDto
 import com.dnc.ailang.data.remote.PlacementAdjustRequestDto
 import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.SubmissionDto
@@ -186,7 +187,26 @@ class AdminRepositoryImpl(
                 referenceText = referenceText,
                 exerciseType = exerciseType,
                 tags = tags,
-            )
+            ).toMutableMap()
+            // Preserve existing server keys if referenceText was left blank during metadata-only edits
+            if (referenceText.isBlank()) {
+                val existing = runCatching { apiService.getAssignments(null).body() }
+                    .getOrNull()
+                    ?.firstOrNull { it.assignmentId == assignmentId }
+                existing?.referenceAnswers?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet()?.forEach { (k, v) ->
+                    if (k !in listOf("difficulty_level", "exercise_type", "tags") && !v.isJsonNull) {
+                        refMap[k] = when {
+                            v.isJsonPrimitive && v.asJsonPrimitive.isBoolean -> v.asBoolean
+                            v.isJsonPrimitive && v.asJsonPrimitive.isNumber -> v.asNumber
+                            v.isJsonPrimitive -> v.asString
+                            v.isJsonArray -> v.asJsonArray.mapNotNull { el ->
+                                if (el.isJsonPrimitive) el.asString else null
+                            }
+                            else -> v.toString()
+                        }
+                    }
+                }
+            }
             val resp = callWithAutoDiscovery {
                 apiService.updateAdminAssignment(
                     assignmentId = assignmentId,
@@ -252,6 +272,40 @@ class AdminRepositoryImpl(
             }
             if (!resp.isSuccessful || resp.body() == null) {
                 error("Không thể tạo thẻ học (${resp.code()})")
+            }
+            val dto = resp.body()!!
+            LearningItem(
+                itemId = dto.itemId,
+                contentText = dto.contentText,
+                ipaTranscription = dto.ipaTranscription,
+                sampleAudioUrl = dto.sampleAudioUrl,
+                difficultyLevel = dto.difficultyLevel,
+                topicTag = dto.topicTag,
+            )
+        }
+    }
+
+    override suspend fun updateLearningItem(
+        itemId: String,
+        contentText: String,
+        ipaTranscription: String,
+        difficultyLevel: String,
+        topicTag: String,
+    ): Result<LearningItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = callWithAutoDiscovery {
+                apiService.updateAdminLearningItem(
+                    itemId = itemId,
+                    body = LearningItemUpdateDto(
+                        contentText = contentText,
+                        ipaTranscription = ipaTranscription,
+                        difficultyLevel = difficultyLevel,
+                        topicTag = topicTag,
+                    ),
+                )
+            }
+            if (!resp.isSuccessful || resp.body() == null) {
+                error("Không thể cập nhật thẻ học (${resp.code()})")
             }
             val dto = resp.body()!!
             LearningItem(
@@ -414,7 +468,7 @@ class AdminRepositoryImpl(
         lecturerFeedback = lecturerFeedback,
         reviewedBy = reviewedBy,
         finalScore = finalScore,
-        status = SubmissionStatus.valueOf(status),
+        status = runCatching { SubmissionStatus.valueOf(status) }.getOrDefault(SubmissionStatus.SUBMITTED),
         interRaterAgreement = interRaterAgreement,
         submittedAt = submittedAt,
         approvedAt = approvedAt,
@@ -424,7 +478,7 @@ class AdminRepositoryImpl(
     private fun AssignmentDto.toDomain() = Assignment(
         assignmentId = assignmentId,
         createdBy = createdBy,
-        skillType = SkillType.valueOf(skillType),
+        skillType = runCatching { SkillType.valueOf(skillType) }.getOrDefault(SkillType.READING),
         title = title,
         contentPrompt = contentPrompt,
         mediaUrl = mediaUrl,
@@ -451,7 +505,7 @@ class AdminRepositoryImpl(
             targetLevels = parsedTargets,
             learningGoal = parsedGoals.joinToString(",").ifBlank { null },
             learningGoals = parsedGoals,
-            role = UserRole.valueOf(role),
+            role = runCatching { UserRole.valueOf(role) }.getOrDefault(UserRole.LEARNER),
             currentLevel = currentLevel,
             fcmToken = fcmToken,
             isActive = isActive,

@@ -1,5 +1,6 @@
 package com.dnc.ailang.presentation.assignments
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -69,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,6 +88,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.DifficultyTier
@@ -111,6 +116,16 @@ fun AssignmentsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val soundManager = LocalUiSoundManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.stopActiveAudioForBackground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(uiState.speakingResult) {
         val result = uiState.speakingResult ?: return@LaunchedEffect
         when {
@@ -174,6 +189,10 @@ fun AssignmentsContent(
         } else {
             uiState.assignments
         }
+    }
+
+    BackHandler(enabled = uiState.selectedAssignment != null) {
+        onSelectAssignment(null)
     }
 
     AnimatedContent(
@@ -278,7 +297,11 @@ fun AssignmentsContent(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            AnimatedContent(
+            BackHandler(enabled = uiState.selectedAssignment != null) {
+        onSelectAssignment(null)
+    }
+
+    AnimatedContent(
                 targetState = modeTab,
                 modifier = Modifier
                     .weight(1f)
@@ -777,11 +800,15 @@ private fun AssignmentWorkspace(
                                         text = "Accuracy ${"%.0f".format(res.scores.accuracy)} • Fluency ${"%.0f".format(res.scores.fluency)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = AilangPalette.SlateInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "Completeness ${"%.0f".format(res.scores.completeness)} • Prosody ${"%.0f".format(res.scores.prosody)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = AilangPalette.MutedSlate,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     SoftPill(
                                         text = if (res.scores.overall <= 15.0) "Cần thử lại" else "Đã gửi Giảng viên duyệt",
@@ -867,6 +894,8 @@ private fun AssignmentWorkspace(
                 Spacer(modifier = Modifier.height(14.dp))
                 BouncyPrimaryButton(
                     text = "Nộp bài",
+                    enabled = answerText.isNotBlank() && !uiState.isSubmitting,
+                    isLoading = uiState.isSubmitting,
                     onClick = {
                         onSubmitAnswer(assignment.assignmentId, answerText)
                         answerText = ""

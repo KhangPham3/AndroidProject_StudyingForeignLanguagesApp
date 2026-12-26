@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,6 +60,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.DifficultyTier
 import com.dnc.ailang.domain.model.ReviewRating
@@ -82,6 +86,16 @@ fun DailyStudyScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val soundManager = LocalUiSoundManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.stopActiveAudioForBackground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(uiState.speechResult) {
         val result = uiState.speechResult ?: return@LaunchedEffect
         when {
@@ -237,17 +251,54 @@ fun DailyStudyContent(
 
         if (currentCard == null) {
             SoftCard {
-                Text(
-                    text = "Đã hoàn thành buổi hôm nay",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = AilangPalette.SlateInk,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Chạm nút đồng bộ phía trên khi bạn muốn tải thêm thẻ mới.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AilangPalette.MutedSlate,
-                )
+                when {
+                    uiState.isRefreshing && !uiState.hasLoadedOnce -> {
+                        Text(
+                            text = "Đang tải thẻ học hôm nay...",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = AilangPalette.SlateInk,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Vui lòng đợi trong giây lát.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AilangPalette.MutedSlate,
+                        )
+                    }
+                    !uiState.errorMessage.isNullOrBlank() -> {
+                        Text(
+                            text = "Không thể tải danh sách thẻ",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = AilangPalette.CoralInk,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = uiState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AilangPalette.MutedSlate,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Thử lại")
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = "Đã hoàn thành buổi hôm nay",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = AilangPalette.SlateInk,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Chạm nút đồng bộ phía trên khi bạn muốn tải thêm thẻ mới.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AilangPalette.MutedSlate,
+                        )
+                    }
+                }
             }
             return@Column
         }
@@ -513,6 +564,7 @@ fun DailyStudyContent(
                 label = "Again",
                 backgroundColor = AilangPalette.CoralBg,
                 textColor = AilangPalette.CoralInk,
+                enabled = !uiState.isRating,
                 onClick = { onRateCard(ReviewRating.AGAIN) },
                 modifier = Modifier.weight(1f),
             )
@@ -520,6 +572,7 @@ fun DailyStudyContent(
                 label = "Hard",
                 backgroundColor = AilangPalette.AmberBg,
                 textColor = AilangPalette.AmberInk,
+                enabled = !uiState.isRating,
                 onClick = { onRateCard(ReviewRating.HARD) },
                 modifier = Modifier.weight(1f),
             )
@@ -527,6 +580,7 @@ fun DailyStudyContent(
                 label = "Good",
                 backgroundColor = AilangPalette.SoftCobaltBg,
                 textColor = AilangPalette.Cobalt,
+                enabled = !uiState.isRating,
                 onClick = { onRateCard(ReviewRating.GOOD) },
                 modifier = Modifier.weight(1f),
             )
@@ -534,6 +588,7 @@ fun DailyStudyContent(
                 label = "Easy",
                 backgroundColor = AilangPalette.MintBg,
                 textColor = AilangPalette.MintInk,
+                enabled = !uiState.isRating,
                 onClick = { onRateCard(ReviewRating.EASY) },
                 modifier = Modifier.weight(1f),
             )

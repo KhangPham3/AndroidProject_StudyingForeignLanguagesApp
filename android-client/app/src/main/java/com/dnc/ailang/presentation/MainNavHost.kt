@@ -1,5 +1,6 @@
 package com.dnc.ailang.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -63,6 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dnc.ailang.AilangApplication
 import com.dnc.ailang.data.audio.AudioRecorderManager
 import com.dnc.ailang.data.audio.UiSoundCue
+import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.usecase.GetDailyPlanUseCase
 import com.dnc.ailang.domain.usecase.RecordReviewUseCase
@@ -174,6 +176,7 @@ fun MainNavHost(
                     },
                 )
                 if (showStaffProfile) {
+                    BackHandler(enabled = true) { showStaffProfile = false }
                     Scaffold(
                         containerColor = AilangPalette.PearlCanvas,
                         topBar = {
@@ -230,8 +233,12 @@ fun MainNavHost(
                             getDailyPlanUseCase = GetDailyPlanUseCase(app.studyRepository),
                             recordReviewUseCase = RecordReviewUseCase(app.studyRepository),
                             authRepository = app.authRepository,
-                            audioRecorderManager = AudioRecorderManager(),
-                            speechWebSocketClient = app.speechWebSocketClient,
+                            audioRecorderManager = AudioRecorderManager(app),
+                            speechWebSocketClient = SpeechWebSocketClient(
+                                app.okHttpClient,
+                                app.tokenStore,
+                                app.serverAutoDiscoverer,
+                            ),
                             ttsManager = app.ttsManager,
                             pcmAudioPlayer = app.pcmAudioPlayer,
                         )
@@ -252,8 +259,12 @@ fun MainNavHost(
                             submitAssignmentUseCase = SubmitAssignmentUseCase(app.assignmentRepository),
                             authRepository = app.authRepository,
                             ttsManager = app.ttsManager,
-                            audioRecorderManager = AudioRecorderManager(),
-                            speechWebSocketClient = app.speechWebSocketClient,
+                            audioRecorderManager = AudioRecorderManager(app),
+                            speechWebSocketClient = SpeechWebSocketClient(
+                                app.okHttpClient,
+                                app.tokenStore,
+                                app.serverAutoDiscoverer,
+                            ),
                             pcmAudioPlayer = app.pcmAudioPlayer,
                         )
                     }

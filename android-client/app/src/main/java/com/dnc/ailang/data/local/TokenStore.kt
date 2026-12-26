@@ -11,11 +11,15 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicLong
 
 class TokenStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("ailang_auth_prefs", Context.MODE_PRIVATE)
     private val credentialVault = CredentialVault(context)
+    private val sessionVersion = AtomicLong(0L)
+
+    fun currentSessionVersion(): Long = sessionVersion.get()
 
     private val _sessionExpired = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val sessionExpiredEvents: SharedFlow<String> = _sessionExpired.asSharedFlow()
@@ -50,15 +54,51 @@ class TokenStore(context: Context) {
         currentLevel: String = "A1",
         targetLevel: String = "B2",
     ) {
-        prefs.edit()
-            .putString(KEY_TOKEN, token)
+        sessionVersion.incrementAndGet()
+        writeAuthInternal(token, userId, fullName, role, username, currentLevel, targetLevel)
+    }
+
+    /** Persist silent re-login token only if the session version has not changed (e.g., user logged out). */
+    fun saveAuthIfVersionMatches(
+        expectedVersion: Long,
+        token: String,
+        userId: String,
+        fullName: String,
+        role: String,
+        username: String = "",
+        currentLevel: String = "A1",
+        targetLevel: String = "B2",
+    ): Boolean {
+        if (!sessionVersion.compareAndSet(expectedVersion, expectedVersion + 1L)) {
+            return false
+        }
+        writeAuthInternal(token, userId, fullName, role, username, currentLevel, targetLevel)
+        return true
+    }
+
+    private fun writeAuthInternal(
+        token: String,
+        userId: String,
+        fullName: String,
+        role: String,
+        username: String,
+        currentLevel: String,
+        targetLevel: String,
+    ) {
+        val encToken = credentialVault.encryptString(token)
+        val editor = prefs.edit()
             .putString(KEY_USER_ID, userId)
             .putString(KEY_USERNAME, username)
             .putString(KEY_FULL_NAME, fullName)
             .putString(KEY_ROLE, role)
             .putString(KEY_CURRENT_LEVEL, currentLevel)
             .putString(KEY_TARGET_LEVEL, targetLevel)
-            .apply()
+        if (encToken != null) {
+            editor.putString(KEY_TOKEN_ENC, encToken).remove(KEY_TOKEN)
+        } else {
+            editor.putString(KEY_TOKEN, token).remove(KEY_TOKEN_ENC)
+        }
+        editor.apply()
     }
 
     fun updateCachedProfile(fullName: String, currentLevel: String, targetLevel: String) {
@@ -69,7 +109,23 @@ class TokenStore(context: Context) {
             .apply()
     }
 
-    fun getToken(): String? = prefs.getString(KEY_TOKEN, null)
+    fun getToken(): String? {
+        val enc = prefs.getString(KEY_TOKEN_ENC, null)
+        if (!enc.isNullOrBlank()) {
+            val dec = credentialVault.decryptString(enc)
+            if (!dec.isNullOrBlank()) return dec
+        }
+        // One-time migration from legacy plaintext token
+        val legacy = prefs.getString(KEY_TOKEN, null)
+        if (!legacy.isNullOrBlank()) {
+            val migrated = credentialVault.encryptString(legacy)
+            if (migrated != null) {
+                prefs.edit().putString(KEY_TOKEN_ENC, migrated).remove(KEY_TOKEN).apply()
+            }
+            return legacy
+        }
+        return null
+    }
     fun getUserId(): String? = prefs.getUserIdOrNull()
     fun getUsername(): String? = prefs.getString(KEY_USERNAME, null)
     fun getFullName(): String? = prefs.getString(KEY_FULL_NAME, null)
@@ -135,7 +191,9 @@ class TokenStore(context: Context) {
             ?: return Result.failure(IllegalArgumentException("Địa chỉ Server không hợp lệ"))
 
         val explicitPort = withScheme.substringAfter("://").substringBefore("/").contains(":")
-        val finalUrl = if (!explicitPort && parsed.scheme == "http") {
+        val parsedIsLocalOrIpv4 = parsed.host.equals("localhost", ignoreCase = true) ||
+            IPV4_REGEX.matches(parsed.host)
+        val finalUrl = if (!explicitPort && parsed.scheme == "http" && parsedIsLocalOrIpv4) {
             parsed.newBuilder().port(8000).encodedPath("/").build().toString()
         } else {
             parsed.newBuilder().encodedPath("/").build().toString()
@@ -176,9 +234,11 @@ class TokenStore(context: Context) {
     }
 
     fun clear() {
+        sessionVersion.incrementAndGet()
         // Preserve user-configured server URL & Keystore-remembered credentials across logout
         prefs.edit()
             .remove(KEY_TOKEN)
+            .remove(KEY_TOKEN_ENC)
             .remove(KEY_USER_ID)
             .remove(KEY_USERNAME)
             .remove(KEY_FULL_NAME)
@@ -193,6 +253,7 @@ class TokenStore(context: Context) {
     companion object {
         private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         private const val KEY_TOKEN = "jwt_token"
+        private const val KEY_TOKEN_ENC = "jwt_token_enc"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_USERNAME = "username"
         private const val KEY_FULL_NAME = "full_name"

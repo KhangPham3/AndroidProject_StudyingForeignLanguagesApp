@@ -1,5 +1,7 @@
 package com.dnc.ailang.data.repository
 
+import android.content.Context
+import androidx.work.WorkManager
 import com.dnc.ailang.data.local.AilangDatabase
 import com.dnc.ailang.data.local.SavedCredentials
 import com.dnc.ailang.data.local.TokenStore
@@ -24,6 +26,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 class AuthRepositoryImpl(
+    private val context: Context,
     private val apiService: ApiService,
     private val tokenStore: TokenStore,
     private val database: AilangDatabase,
@@ -220,6 +223,7 @@ class AuthRepositoryImpl(
     override fun updateServerUrl(rawInput: String): Result<String> = tokenStore.saveServerBaseUrl(rawInput)
 
     override suspend fun logout() = withContext(Dispatchers.IO) {
+        WorkManager.getInstance(context).cancelUniqueWork("ailang_offline_sync")
         tokenStore.clear()
         clearUserScopedRoomData()
     }
@@ -281,8 +285,9 @@ class AuthRepositoryImpl(
     }
 
     private suspend fun clearUserScopedRoomData() {
+        // Preserve unsynced offline records (isSynced = 0) across logout/session expiry
         database.learningDao().clearMemoryStates()
-        database.learningDao().clearReviewLogs()
-        database.assignmentDao().clearSubmissions()
+        database.learningDao().clearSyncedReviewLogs()
+        database.assignmentDao().clearSyncedSubmissions()
     }
 }

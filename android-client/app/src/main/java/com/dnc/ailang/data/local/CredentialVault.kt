@@ -73,6 +73,31 @@ class CredentialVault(context: Context) {
         }
     }
 
+    fun encryptString(value: String): String? {
+        return runCatching {
+            val key = getOrCreateKey()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val encrypted = cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
+            "${Base64.encodeToString(iv, Base64.NO_WRAP)}:${Base64.encodeToString(encrypted, Base64.NO_WRAP)}"
+        }.getOrNull()
+    }
+
+    fun decryptString(encoded: String?): String? {
+        if (encoded.isNullOrBlank()) return null
+        val sep = encoded.indexOf(':')
+        if (sep <= 0) return null
+        return runCatching {
+            val iv = Base64.decode(encoded.substring(0, sep), Base64.NO_WRAP)
+            val cipherBytes = Base64.decode(encoded.substring(sep + 1), Base64.NO_WRAP)
+            val key = getOrCreateKey()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8)
+        }.getOrNull()
+    }
+
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }

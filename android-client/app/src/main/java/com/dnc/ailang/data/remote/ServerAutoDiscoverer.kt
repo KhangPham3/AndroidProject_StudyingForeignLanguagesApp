@@ -1,5 +1,6 @@
 package com.dnc.ailang.data.remote
 
+import com.dnc.ailang.BuildConfig
 import com.dnc.ailang.data.local.TokenStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -63,6 +64,10 @@ class ServerAutoDiscoverer(
                     tokenStore.saveServerBaseUrl(candidate)
                     return@withLock candidate
                 }
+            }
+
+            if (!BuildConfig.DEBUG) {
+                return@withLock null
             }
 
             val prefixes = getActiveLanPrefixes()

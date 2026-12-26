@@ -573,6 +573,7 @@ fun SoftPill(
     backgroundColor: Color,
     textColor: Color,
     modifier: Modifier = Modifier,
+    singleLine: Boolean = false,
 ) {
     Box(
         modifier = modifier
@@ -585,6 +586,8 @@ fun SoftPill(
             style = MaterialTheme.typography.labelSmall,
             color = textColor,
             fontWeight = FontWeight.SemiBold,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            softWrap = !singleLine,
         )
     }
 }
@@ -1020,13 +1023,14 @@ fun BouncyPillButton(
     textColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val soundManager = LocalUiSoundManager.current
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (enabled && pressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "bouncy_pill",
     )
@@ -1039,15 +1043,18 @@ fun BouncyPillButton(
             }
             onClick()
         },
+        enabled = enabled,
         interactionSource = interaction,
         modifier = modifier
             .scale(scale)
             .height(42.dp),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, textColor.copy(alpha = 0.22f)),
+        border = BorderStroke(1.dp, textColor.copy(alpha = if (enabled) 0.22f else 0.10f)),
         colors = ButtonDefaults.textButtonColors(
             containerColor = backgroundColor,
             contentColor = textColor,
+            disabledContainerColor = backgroundColor.copy(alpha = 0.55f),
+            disabledContentColor = textColor.copy(alpha = 0.45f),
         ),
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
     ) {

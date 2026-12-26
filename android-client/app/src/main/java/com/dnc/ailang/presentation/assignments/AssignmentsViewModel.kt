@@ -33,6 +33,7 @@ data class AssignmentsUiState(
     val selectedAssignment: Assignment? = null,
     val pendingSyncCount: Int = 0,
     val isRefreshing: Boolean = false,
+    val isSubmitting: Boolean = false,
     val isPlayingAudio: Boolean = false,
     val isRecordingSpeaking: Boolean = false,
     val isWaitingSpeakingResult: Boolean = false,
@@ -302,25 +303,34 @@ class AssignmentsViewModel(
     }
 
     fun submitAnswer(assignmentId: String, answer: String) {
-        if (answer.isBlank()) return
+        if (answer.isBlank() || _uiState.value.isSubmitting) return
         ttsManager.stop()
         pcmAudioPlayer.stop()
         viewModelScope.launch {
-            val res = submitAssignmentUseCase(assignmentId, answer.trim())
-            res.onSuccess { submitted ->
-                _uiState.update {
-                    it.copy(
-                        selectedAssignment = null,
-                        statusMessage = if (!submitted.isSynced) {
-                            "Đã lưu nháp ngoại tuyến, sẽ tự đồng bộ khi có mạng."
-                        } else {
-                            "Đã nộp bài! AI đang chấm điểm bất đồng bộ (202 Accepted)."
-                        },
-                    )
+            _uiState.update { it.copy(isSubmitting = true, statusMessage = null) }
+            try {
+                val res = submitAssignmentUseCase(assignmentId, answer.trim())
+                res.onSuccess { submitted ->
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            selectedAssignment = null,
+                            statusMessage = if (!submitted.isSynced) {
+                                "Đã lưu nháp ngoại tuyến, sẽ tự đồng bộ khi có mạng."
+                            } else {
+                                "Đã nộp bài! AI đang chấm điểm bất đồng bộ (202 Accepted)."
+                            },
+                        )
+                    }
+                    val refreshRes = submitAssignmentUseCase.refreshSubmissions()
+                    refreshRes.exceptionOrNull()?.message?.let { errMsg ->
+                        _uiState.update { it.copy(statusMessage = errMsg) }
+                    }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(isSubmitting = false, statusMessage = err.message) }
                 }
-                submitAssignmentUseCase.refreshSubmissions()
-            }.onFailure { err ->
-                _uiState.update { it.copy(statusMessage = err.message) }
+            } finally {
+                _uiState.update { it.copy(isSubmitting = false) }
             }
         }
     }
@@ -339,12 +349,28 @@ class AssignmentsViewModel(
         return quoted?.takeIf { it.isNotBlank() } ?: assignment.contentPrompt
     }
 
+    fun stopActiveAudioForBackground() {
+        resultTimeoutJob?.cancel()
+        resultTimeoutJob = null
+        audioRecorderManager.stopStreaming()
+        recordingJob?.cancel()
+        recordingJob = null
+        pcmAudioPlayer.stop()
+        ttsManager.stop()
+        if (_uiState.value.isRecordingSpeaking || _uiState.value.isWaitingSpeakingResult) {
+            speechWebSocketClient.close()
+            _uiState.update {
+                it.copy(
+                    isRecordingSpeaking = false,
+                    isWaitingSpeakingResult = false,
+                    speakingAmplitude = 0f,
+                )
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
-        resultTimeoutJob?.cancel()
-        audioRecorderManager.stopStreaming()
-        pcmAudioPlayer.stop()
-        speechWebSocketClient.close()
-        ttsManager.stop()
+        stopActiveAudioForBackground()
     }
 }

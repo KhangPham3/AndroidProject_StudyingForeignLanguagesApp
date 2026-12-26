@@ -28,6 +28,9 @@ data class StudyUiState(
     val currentIndex: Int = 0,
     val pendingSyncCount: Int = 0,
     val isRefreshing: Boolean = false,
+    val hasLoadedOnce: Boolean = false,
+    val errorMessage: String? = null,
+    val isRating: Boolean = false,
     val isRecordingSpeech: Boolean = false,
     val isWaitingResult: Boolean = false,
     val recordingAmplitude: Float = 0f,
@@ -117,11 +120,13 @@ class StudyViewModel(
 
     fun refresh() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true, statusMessage = null) }
+            _uiState.update { it.copy(isRefreshing = true, statusMessage = null, errorMessage = null) }
             val res = getDailyPlanUseCase.refresh()
             _uiState.update { state ->
                 state.copy(
                     isRefreshing = false,
+                    hasLoadedOnce = true,
+                    errorMessage = res.exceptionOrNull()?.message,
                     statusMessage = res.exceptionOrNull()?.message,
                 )
             }
@@ -154,22 +159,29 @@ class StudyViewModel(
     }
 
     fun rateCurrentCard(rating: ReviewRating) {
+        if (_uiState.value.isRating) return
         val current = _uiState.value.cards.getOrNull(_uiState.value.currentIndex) ?: return
         ttsManager.stop()
         pcmAudioPlayer.stop()
         audioRecorderManager.clearRecordedPcm()
         viewModelScope.launch {
-            recordReviewUseCase(current.item.itemId, rating)
-            _uiState.update { state ->
-                val nextIdx = if (state.currentIndex + 1 < state.cards.size) state.currentIndex + 1 else 0
-                state.copy(
-                    currentIndex = nextIdx,
-                    speechResult = null,
-                    partialTranscript = "",
-                    hasRecordedAudio = false,
-                    recordingAmplitude = 0f,
-                    statusMessage = "Đã lưu đánh giá ${rating.label} (Offline-First)",
-                )
+            _uiState.update { it.copy(isRating = true) }
+            try {
+                recordReviewUseCase(current.item.itemId, rating)
+                _uiState.update { state ->
+                    val nextIdx = if (state.currentIndex + 1 < state.cards.size) state.currentIndex + 1 else 0
+                    state.copy(
+                        currentIndex = nextIdx,
+                        isRating = false,
+                        speechResult = null,
+                        partialTranscript = "",
+                        hasRecordedAudio = false,
+                        recordingAmplitude = 0f,
+                        statusMessage = "Đã lưu đánh giá ${rating.label} (Offline-First)",
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isRating = false) }
             }
         }
     }
@@ -295,12 +307,28 @@ class StudyViewModel(
         }
     }
 
+    fun stopActiveAudioForBackground() {
+        resultTimeoutJob?.cancel()
+        resultTimeoutJob = null
+        audioRecorderManager.stopStreaming()
+        recordingJob?.cancel()
+        recordingJob = null
+        pcmAudioPlayer.stop()
+        ttsManager.stop()
+        if (_uiState.value.isRecordingSpeech || _uiState.value.isWaitingResult) {
+            speechWebSocketClient.close()
+            _uiState.update {
+                it.copy(
+                    isRecordingSpeech = false,
+                    isWaitingResult = false,
+                    recordingAmplitude = 0f,
+                )
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
-        resultTimeoutJob?.cancel()
-        audioRecorderManager.stopStreaming()
-        pcmAudioPlayer.stop()
-        speechWebSocketClient.close()
-        ttsManager.stop()
+        stopActiveAudioForBackground()
     }
 }

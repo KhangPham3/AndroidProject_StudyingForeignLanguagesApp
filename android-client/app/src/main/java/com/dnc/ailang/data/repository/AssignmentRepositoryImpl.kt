@@ -46,7 +46,7 @@ class AssignmentRepositoryImpl(
                 Assignment(
                     assignmentId = it.assignmentId,
                     createdBy = it.createdBy,
-                    skillType = SkillType.valueOf(it.skillType),
+                    skillType = runCatching { SkillType.valueOf(it.skillType) }.getOrDefault(SkillType.READING),
                     title = it.title,
                     contentPrompt = it.contentPrompt,
                     mediaUrl = it.mediaUrl,
@@ -58,23 +58,28 @@ class AssignmentRepositoryImpl(
 
     override fun observeMySubmissions(): Flow<List<Submission>> {
         return assignmentDao.observeSubmissions().map { list ->
-            list.map {
-                Submission(
-                    submissionId = it.submissionId,
-                    userId = it.userId,
-                    assignmentId = it.assignmentId,
-                    studentAnswer = it.studentAnswer,
-                    aiScore = it.aiScore,
-                    aiFeedbackJson = it.aiFeedbackJson,
-                    lecturerScore = it.lecturerScore,
-                    lecturerFeedback = it.lecturerFeedback,
-                    reviewedBy = it.reviewedBy,
-                    finalScore = it.finalScore,
-                    status = SubmissionStatus.valueOf(it.status),
-                    interRaterAgreement = it.interRaterAgreement,
-                    submittedAt = it.submittedAt,
-                    approvedAt = it.approvedAt,
-                )
+            val activeUserId = tokenStore.getUserId()
+            if (activeUserId.isNullOrBlank()) {
+                emptyList()
+            } else {
+                list.filter { it.userId == activeUserId }.map {
+                    Submission(
+                        submissionId = it.submissionId,
+                        userId = it.userId,
+                        assignmentId = it.assignmentId,
+                        studentAnswer = it.studentAnswer,
+                        aiScore = it.aiScore,
+                        aiFeedbackJson = it.aiFeedbackJson,
+                        lecturerScore = it.lecturerScore,
+                        lecturerFeedback = it.lecturerFeedback,
+                        reviewedBy = it.reviewedBy,
+                        finalScore = it.finalScore,
+                        status = runCatching { SubmissionStatus.valueOf(it.status) }.getOrDefault(SubmissionStatus.SUBMITTED),
+                        interRaterAgreement = it.interRaterAgreement,
+                        submittedAt = it.submittedAt,
+                        approvedAt = it.approvedAt,
+                    )
+                }
             }
         }
     }
@@ -168,7 +173,13 @@ class AssignmentRepositoryImpl(
             val localId = UUID.randomUUID().toString()
 
             val onlineResponse = runCatching {
-                apiService.createSubmission(SubmissionCreateDto(assignmentId, studentAnswer))
+                apiService.createSubmission(
+                    SubmissionCreateDto(
+                        assignmentId = assignmentId,
+                        studentAnswer = studentAnswer,
+                        submissionId = localId,
+                    )
+                )
             }.getOrNull()
 
             val finalId = if (onlineResponse != null && onlineResponse.isSuccessful && onlineResponse.body() != null) {
