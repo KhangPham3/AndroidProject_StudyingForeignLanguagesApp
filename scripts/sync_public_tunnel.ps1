@@ -1,4 +1,6 @@
 param(
+    [ValidateSet("localtunnel", "cloudflared", "lan")]
+    [string]$Mode = "localtunnel",
     [switch]$RebuildApk
 )
 
@@ -9,35 +11,76 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $AndroidDir = Join-Path $RepoRoot "android-client"
 $LocalPropsPath = Join-Path $AndroidDir "local.properties"
 
+function Get-LocalLanUrl {
+    $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.IPAddress -notlike "127.*" -and
+            $_.IPAddress -notlike "169.254.*" -and
+            $_.InterfaceAlias -notmatch "vEthernet|Docker|WSL|VMware|VirtualBox|Loopback"
+        } |
+        Sort-Object { if ($_.IPAddress -like "192.168.*") { 0 } else { 1 } }
+    if (-not $ips) {
+        throw "Could not detect an active LAN IPv4 address."
+    }
+    return "http://$($ips[0].IPAddress):8000"
+}
+
 Push-Location $RepoRoot
 try {
-    Write-Host "[1/4] Starting Localtunnel container (ailang-tunnel)..."
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        docker compose up -d --build tunnel 2>&1 | Out-Null
-    } finally {
-        $ErrorActionPreference = $prevPref
-    }
-
     $tunnelUrl = $null
-    for ($i = 0; $i -lt 35; $i++) {
-        $logs = cmd /c "docker logs ailang-tunnel 2>&1" | Out-String
-        $foundMatches = [regex]::Matches(
-            $logs,
-            "https://[a-z0-9-]+\.(loca\.lt|serveousercontent\.com|serveo\.net|trycloudflare\.com|lhr\.life)"
-        )
-        if ($foundMatches.Count -gt 0) {
-            $tunnelUrl = $foundMatches[$foundMatches.Count - 1].Value.Trim()
-            break
+    if ($Mode -eq "lan") {
+        $tunnelUrl = Get-LocalLanUrl
+        Write-Host "[1/4] LAN fallback mode selected. Using: $tunnelUrl"
+    } elseif ($Mode -eq "cloudflared") {
+        if (-not (Get-Command cloudflared -ErrorAction SilentlyContinue)) {
+            throw "cloudflared CLI not found on PATH. Install Cloudflare Tunnel or use -Mode lan / -Mode localtunnel."
         }
-        Start-Sleep -Seconds 1
-    }
+        Write-Host "[1/4] Starting Cloudflare Quick Tunnel (cloudflared)..."
+        $logFile = Join-Path $env:TEMP "ailang-cloudflared.log"
+        if (Test-Path $logFile) { Remove-Item $logFile -Force }
+        Start-Process -FilePath "cloudflared" -ArgumentList @("tunnel", "--url", "http://127.0.0.1:8000", "--no-autoupdate") -RedirectStandardError $logFile -WindowStyle Hidden | Out-Null
+        for ($i = 0; $i -lt 30; $i++) {
+            if (Test-Path $logFile) {
+                $logs = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+                $m = [regex]::Match($logs, "https://[a-z0-9-]+\.trycloudflare\.com")
+                if ($m.Success) {
+                    $tunnelUrl = $m.Value.Trim()
+                    break
+                }
+            }
+            Start-Sleep -Seconds 1
+        }
+        if (-not $tunnelUrl) {
+            throw "Could not detect trycloudflare.com URL in $logFile"
+        }
+    } else {
+        Write-Host "[1/4] Starting Localtunnel container (ailang-tunnel)..."
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            docker compose up -d --build tunnel 2>&1 | Out-Null
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
 
-    if (-not $tunnelUrl) {
-        throw "Could not find a public tunnel URL in 'docker logs ailang-tunnel'."
+        for ($i = 0; $i -lt 35; $i++) {
+            $logs = cmd /c "docker logs ailang-tunnel 2>&1" | Out-String
+            $foundMatches = [regex]::Matches(
+                $logs,
+                "https://[a-z0-9-]+\.(loca\.lt|serveousercontent\.com|serveo\.net|trycloudflare\.com|lhr\.life)"
+            )
+            if ($foundMatches.Count -gt 0) {
+                $tunnelUrl = $foundMatches[$foundMatches.Count - 1].Value.Trim()
+                break
+            }
+            Start-Sleep -Seconds 1
+        }
+
+        if (-not $tunnelUrl) {
+            throw "Could not find a public tunnel URL in 'docker logs ailang-tunnel'. Try -Mode cloudflared or -Mode lan."
+        }
     }
-    Write-Host "[2/4] Detected Public Tunnel URL: $tunnelUrl"
+    Write-Host "[2/4] Detected API URL ($Mode): $tunnelUrl"
 
     $healthy = $false
     for ($j = 0; $j -lt 20; $j++) {

@@ -37,3 +37,18 @@ PostgreSQL 16 của dự án chạy trong Docker container (`ailang-postgres`) v
 | **Maintenance database** | `ailang_db` |
 | **Username** | `ailang_user` |
 | **Password** | Xem giá trị biến `POSTGRES_PASSWORD` trong file `.env` cục bộ |
+
+---
+
+## 4. Phương án Kết nối Dự phòng Khi Demo (`localtunnel` / Cloudflare / LAN)
+
+`localtunnel` (`loca.lt`) là dịch vụ công cộng miễn phí nên có thể gián đoạn hoặc bị chiếm subdomain khi bảo vệ. Khi cần chuyển nhanh chế độ kết nối cho APK Android:
+
+- **Cloudflare Quick Tunnel (khuyến nghị khi demo 4G/Wi-Fi trường):**
+  `powershell -ExecutionPolicy Bypass -File scripts\sync_public_tunnel.ps1 -Mode cloudflared -RebuildApk`
+- **LAN IP trực tiếp (cùng Wi-Fi / Hotspot điện thoại):**
+  `powershell -ExecutionPolicy Bypass -File scripts\sync_public_tunnel.ps1 -Mode lan -RebuildApk`
+- **Localtunnel mặc định:**
+  `powershell -ExecutionPolicy Bypass -File scripts\sync_public_tunnel.ps1 -Mode localtunnel -RebuildApk`
+
+Ngoài ra, bạn có thể nhập trực tiếp địa chỉ máy chủ (VD: `https://xxx.trycloudflare.com` hoặc `http://<IP_LAN>:8000`) trong mục cấu hình Máy chủ API trên màn hình Đăng nhập.

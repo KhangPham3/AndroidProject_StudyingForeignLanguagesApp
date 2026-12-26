@@ -2,10 +2,15 @@
 .env
 *.env.local
 firebase-credentials.json
+*firebase-adminsdk*.json
+*service-account*.json
 google-services.json
 android-client/app/google-services.json
 local.properties
+keystore.properties
+release-keystore.jks
 android-client/keystore.properties
+android-client/release-keystore.jks
 
 # Local Databases
 *.db
