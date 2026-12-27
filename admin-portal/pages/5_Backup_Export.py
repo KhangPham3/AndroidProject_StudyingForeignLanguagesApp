@@ -1,0 +1,254 @@
+import json
+import re
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from api_client import get_api_base, require_lecturer_session, safe_api_request
+from theme import apply_studio_theme
+
+st.set_page_config(page_title="Sao lưu & Xuất báo cáo", layout="wide")
+current_user = require_lecturer_session()
+is_admin = current_user.get("role") == "ADMIN"
+
+apply_studio_theme("Sao lưu CSDL & Xuất Báo cáo")
+
+if "backup_restore_notice" in st.session_state:
+    st.success(st.session_state.pop("backup_restore_notice"))
+
+
+def _extract_filename(content_disposition: str | None, fallback: str) -> str:
+    if not content_disposition:
+        return fallback
+    match = re.search(r'filename="([^"]+)"', content_disposition)
+    return match.group(1) if match else fallback
+
+
+def _fetch_file(path: str, params: dict[str, Any], fallback_name: str) -> tuple[bytes | None, str, str | None]:
+    resp = safe_api_request("GET", path, params=params, timeout=60.0)
+    if resp is None:
+        return None, fallback_name, "Không kết nối được tới máy chủ Backend."
+    if resp.status_code != 200:
+        return None, fallback_name, f"Lỗi ({resp.status_code}): {resp.text}"
+    filename = _extract_filename(resp.headers.get("content-disposition"), fallback_name)
+    return resp.content, filename, None
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def _cached_download(
+    api_base: str,
+    token_prefix: str,
+    path: str,
+    params_tuple: tuple[tuple[str, str], ...],
+    fallback_name: str,
+) -> tuple[bytes | None, str, str | None]:
+    _ = (api_base, token_prefix)
+    return _fetch_file(path, dict(params_tuple), fallback_name)
+
+
+def _download_bytes(path: str, params: dict[str, Any], fallback_name: str) -> tuple[bytes | None, str, str | None]:
+    token = st.session_state.get("access_token", "")
+    key_params = tuple(sorted((k, str(v)) for k, v in params.items() if v is not None))
+    return _cached_download(get_api_base(), token[:16], path, key_params, fallback_name)
+
+
+# ============================================================
+# KHU VỰC 1: XUẤT BÁO CÁO (ADMIN & LECTURER)
+# ============================================================
+with st.container(border=True):
+    header_l, header_r = st.columns([4, 1])
+    with header_l:
+        st.subheader("1. Xuất báo cáo học tập & chấm điểm")
+        st.caption("Không bao gồm dữ liệu nhạy cảm (`password_hash`, `fcm_token`). File CSV có UTF-8 BOM mở chuẩn trên Excel.")
+    with header_r:
+        if st.button("Làm mới dữ liệu", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
+    c_skill, c_status = st.columns(2)
+    with c_skill:
+        skill_choice = st.selectbox(
+            "Lọc theo kỹ năng",
+            ["Tất cả", "SPEAKING", "LISTENING", "READING", "WRITING"],
+        )
+    with c_status:
+        status_choice = st.selectbox(
+            "Lọc theo trạng thái bài nộp",
+            ["Tất cả", "AI_PROCESSED", "ADMIN_APPROVED", "SUBMITTED"],
+        )
+
+    filter_params: dict[str, Any] = {}
+    if skill_choice != "Tất cả":
+        filter_params["skill_type"] = skill_choice
+    if status_choice != "Tất cả":
+        filter_params["status"] = status_choice
+
+    xlsx_bytes, xlsx_name, xlsx_err = _download_bytes(
+        "/admin/reports/export",
+        {"format": "xlsx", "report_type": "all", **filter_params},
+        "ailang_report_all.xlsx",
+    )
+    subs_bytes, subs_name, subs_err = _download_bytes(
+        "/admin/reports/export",
+        {"format": "csv", "report_type": "submissions", **filter_params},
+        "ailang_report_submissions.csv",
+    )
+    lrn_bytes, lrn_name, lrn_err = _download_bytes(
+        "/admin/reports/export",
+        {"format": "csv", "report_type": "learners"},
+        "ailang_report_learners.csv",
+    )
+
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        if xlsx_bytes is not None:
+            st.download_button(
+                label="Báo cáo Tổng hợp Excel (.xlsx - 3 sheet)",
+                data=xlsx_bytes,
+                file_name=xlsx_name,
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+                use_container_width=True,
+            )
+        else:
+            st.error(xlsx_err or "Không thể chuẩn bị file Excel.")
+
+    with b2:
+        if subs_bytes is not None:
+            st.download_button(
+                label="Bảng điểm Bài nộp (.csv)",
+                data=subs_bytes,
+                file_name=subs_name,
+                mime="text/csv",
+                use_container_width=True,
+            )
+        else:
+            st.error(subs_err or "Không thể chuẩn bị file CSV bài nộp.")
+
+    with b3:
+        if lrn_bytes is not None:
+            st.download_button(
+                label="Tiến độ Học viên (.csv)",
+                data=lrn_bytes,
+                file_name=lrn_name,
+                mime="text/csv",
+                use_container_width=True,
+            )
+        else:
+            st.error(lrn_err or "Không thể chuẩn bị file CSV học viên.")
+
+# ============================================================
+# KHU VỰC 2: SAO LƯU & KHÔI PHỤC CSDL (CHỈ ADMIN)
+# ============================================================
+if is_admin:
+    st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.subheader("2. Sao lưu & Khôi phục CSDL (Chỉ ADMIN)")
+        st.caption("Sao lưu/khôi phục toàn bộ 8 bảng bằng Pure-Python SQLAlchemy — không cần cài `pg_dump`/`psql`.")
+
+        json_bytes, json_name, json_err = _download_bytes(
+            "/admin/backup/download",
+            {"format": "json"},
+            "ailang_backup.json",
+        )
+        sql_bytes, sql_name, sql_err = _download_bytes(
+            "/admin/backup/download",
+            {"format": "sql"},
+            "ailang_backup.sql",
+        )
+
+        col_bak1, col_bak2 = st.columns(2)
+        with col_bak1:
+            if json_bytes is not None:
+                st.download_button(
+                    label="Tải Backup JSON (.json - Khôi phục 1-click)",
+                    data=json_bytes,
+                    file_name=json_name,
+                    mime="application/json",
+                    type="primary",
+                    use_container_width=True,
+                )
+            else:
+                st.error(json_err or "Không thể tạo file backup JSON.")
+
+        with col_bak2:
+            if sql_bytes is not None:
+                st.download_button(
+                    label="Tải Backup SQL (.sql - PostgreSQL/psql)",
+                    data=sql_bytes,
+                    file_name=sql_name,
+                    mime="application/sql",
+                    use_container_width=True,
+                )
+            else:
+                st.error(sql_err or "Không thể tạo file backup SQL.")
+
+        st.divider()
+        st.markdown("**Khôi phục CSDL từ file Backup `.json`**")
+        uploaded = st.file_uploader(
+            "Chọn file sao lưu (.json)",
+            type=["json"],
+            key="restore_json_uploader",
+        )
+
+        preview_valid = False
+        raw_upload_bytes: bytes | None = None
+        if uploaded is not None:
+            raw_upload_bytes = uploaded.getvalue()
+            try:
+                parsed = json.loads(raw_upload_bytes.decode("utf-8"))
+                tables = parsed.get("tables") if isinstance(parsed, dict) else None
+                metadata = parsed.get("metadata") if isinstance(parsed, dict) else {}
+                if not isinstance(tables, dict):
+                    st.error("File JSON thiếu đối tượng `tables` hợp lệ.")
+                else:
+                    counts = (
+                        metadata.get("table_counts")
+                        if isinstance(metadata, dict) and isinstance(metadata.get("table_counts"), dict)
+                        else {k: (len(v) if isinstance(v, list) else 0) for k, v in tables.items()}
+                    )
+                    if isinstance(metadata, dict):
+                        st.caption(
+                            f"Xuất lúc: `{metadata.get('exported_at', '—')}` • "
+                            f"Bởi: `{metadata.get('exported_by', '—')}` • "
+                            f"Phiên bản: `{metadata.get('version', '1.0')}`"
+                        )
+                    preview_df = pd.DataFrame(
+                        [{"Bảng": tbl, "Số bản ghi": cnt} for tbl, cnt in counts.items()]
+                    )
+                    st.dataframe(preview_df, use_container_width=True, hide_index=True)
+                    preview_valid = True
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                st.error(f"Không thể đọc file JSON: {exc}")
+
+        confirm_restore = st.checkbox(
+            "Tôi hiểu thao tác này sẽ ghi đè toàn bộ dữ liệu hiện tại",
+            key="confirm_restore_checkbox",
+        )
+
+        if st.button(
+            "Khôi phục CSDL",
+            type="primary",
+            disabled=not (preview_valid and confirm_restore and raw_upload_bytes is not None),
+            use_container_width=True,
+        ):
+            with st.spinner("Đang khôi phục CSDL trong 1 transaction..."):
+                resp = safe_api_request(
+                    "POST",
+                    "/admin/backup/restore",
+                    files={"file": (uploaded.name, raw_upload_bytes, "application/json")},
+                    timeout=60.0,
+                )
+            if resp is not None and resp.status_code == 200:
+                res_data = resp.json()
+                counts_summary = ", ".join(
+                    f"{tbl}: {cnt}" for tbl, cnt in res_data.get("restored_counts", {}).items()
+                )
+                st.cache_data.clear()
+                st.session_state["backup_restore_notice"] = (
+                    f"Khôi phục thành công {res_data.get('total_records', 0)} bản ghi ({counts_summary})."
+                )
+                st.rerun()
+            elif resp is not None:
+                st.error(f"Khôi phục thất bại ({resp.status_code}): {resp.text}")
