@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -851,54 +850,28 @@ fun ProfileScreen(
             }
         }
 
-        // Connection status & system actions
+        // Account & utility actions (API server details intentionally hidden from learner UI)
         SoftCard(padding = 16.dp) {
             SectionHeader(
-                title = "Kết nối & Hệ thống",
-                subtitle = uiState.connectionModeLabel,
-                icon = Icons.Rounded.CloudDone,
+                title = "Tài khoản & Tiện ích",
+                subtitle = "Nhắc nhở lịch học và quản lý phiên đăng nhập",
+                icon = Icons.Rounded.NotificationsActive,
                 accentColor = AilangPalette.TealInk,
                 accentBg = AilangPalette.TealBg,
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = uiState.serverUrl,
-                style = MaterialTheme.typography.bodySmall,
-                color = AilangPalette.MutedSlate,
-            )
-            uiState.connectionStatusMessage?.let { msg ->
-                Spacer(modifier = Modifier.height(6.dp))
-                SoftPill(
-                    text = msg,
-                    backgroundColor = if (msg.contains("ổn định")) AilangPalette.MintBg else AilangPalette.AmberBg,
-                    textColor = if (msg.contains("ổn định")) AilangPalette.MintInk else AilangPalette.AmberInk,
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            if (onOpenReminderSettings != null) {
                 OutlinedButton(
-                    onClick = viewModel::checkConnection,
-                    enabled = !uiState.isCheckingConnection,
+                    onClick = onOpenReminderSettings,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (uiState.isCheckingConnection) "Đang kiểm..." else "Kiểm tra")
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Nhắc học")
                 }
-                if (onOpenReminderSettings != null) {
-                    OutlinedButton(
-                        onClick = onOpenReminderSettings,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Nhắc học")
-                    }
-                }
+                Spacer(modifier = Modifier.height(10.dp))
             }
-            Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onLogout,
                 shape = RoundedCornerShape(12.dp),

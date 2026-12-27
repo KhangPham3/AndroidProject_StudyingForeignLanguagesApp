@@ -8,10 +8,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -21,7 +19,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,10 +37,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,12 +46,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -99,7 +92,6 @@ fun LoginScreen(
         onLogin = viewModel::login,
         onRegister = viewModel::register,
         onClearMessages = viewModel::clearMessages,
-        onSaveServerUrl = viewModel::updateServerUrl,
     )
 }
 
@@ -109,7 +101,6 @@ fun LoginContent(
     onLogin: (username: String, password: String, rememberMe: Boolean) -> Unit,
     onRegister: (username: String, email: String, password: String, fullName: String) -> Unit,
     onClearMessages: () -> Unit,
-    onSaveServerUrl: (String) -> Unit,
 ) {
     var isRegisterMode by remember { mutableStateOf(false) }
     var fullName by remember { mutableStateOf("") }
@@ -122,9 +113,6 @@ fun LoginContent(
     }
     var rememberMe by remember(uiState.savedRememberMe) { mutableStateOf(uiState.savedRememberMe) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var showServerConfig by remember { mutableStateOf(false) }
-    var titleTapCount by remember { mutableIntStateOf(0) }
-    var serverInput by remember(uiState.serverUrl) { mutableStateOf(uiState.serverUrl) }
 
     var heroVisible by remember { mutableStateOf(false) }
     var formVisible by remember { mutableStateOf(false) }
@@ -173,13 +161,6 @@ fun LoginContent(
             )
         }
 
-        ThemeQuickToggleButton(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 12.dp, end = 16.dp),
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -204,13 +185,8 @@ fun LoginContent(
                             .clickable(
                                 interactionSource = logoInteraction,
                                 indication = null,
-                            ) {
-                                titleTapCount += 1
-                                if (titleTapCount >= 5) {
-                                    showServerConfig = !showServerConfig
-                                    titleTapCount = 0
-                                }
-                            },
+                                onClick = {},
+                            ),
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -335,7 +311,7 @@ fun LoginContent(
                                             Icon(
                                                 imageVector = Icons.Rounded.Person,
                                                 contentDescription = null,
-                                                tint = AilangPalette.Cobalt,
+                                                tint = AilangPalette.MutedSlate,
                                             )
                                         },
                                         modifier = Modifier.fillMaxWidth(),
@@ -511,50 +487,15 @@ fun LoginContent(
                     )
                 }
             }
-
-            AnimatedVisibility(
-                visible = showServerConfig,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                Column {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    SoftCard {
-                        Text(
-                            text = "Máy chủ API",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = AilangPalette.SlateInk,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        HorizontalDivider(color = AilangPalette.DividerLine)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = serverInput,
-                            onValueChange = { serverInput = it },
-                            label = { Text("URL / IP (VD: https://... hoặc 192.168.1.15:8000)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onSaveServerUrl(serverInput) },
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Text("Lưu")
-                            }
-                            TextButton(onClick = {
-                                serverInput = ""
-                                onSaveServerUrl("")
-                            }) {
-                                Text("Mặc định", color = AilangPalette.MutedSlate)
-                            }
-                        }
-                    }
-                }
-            }
         }
+
+        // Drawn after scrollable Column so taps on the theme toggle are never intercepted
+        ThemeQuickToggleButton(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 16.dp),
+        )
     }
 }
 
