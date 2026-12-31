@@ -1,9 +1,17 @@
 # Environments & Secrets
 .env
+.env.*
+!.env.example
 *.env.local
 firebase-credentials.json
 *firebase-adminsdk*.json
 *service-account*.json
+*client_secret*.json
+credentials.json
+token.json
+gmail_token*.json
+*.pem
+*.p12
 google-services.json
 android-client/app/google-services.json
 local.properties

@@ -38,42 +38,42 @@ while true; do
   done
 
   if [ -z "$ASSIGNED_URL" ]; then
-    echo "[tunnel] Failed to obtain loca.lt URL; restarting in 5s..."
+    echo "[tunnel] Failed to obtain loca.lt URL; restarting in 2s..."
     cat /tmp/lt.log 2>/dev/null || true
     kill "$LT_PID" 2>/dev/null || true
     wait "$LT_PID" 2>/dev/null || true
-    sleep 5
+    sleep 2
     continue
   fi
 
-  if [ "$ASSIGNED_URL" != "$EXPECTED_URL" ] && [ "$MISMATCH_COUNT" -lt 6 ]; then
+  if [ "$ASSIGNED_URL" != "$EXPECTED_URL" ]; then
     MISMATCH_COUNT=$((MISMATCH_COUNT + 1))
-    echo "[tunnel] Assigned $ASSIGNED_URL instead of $EXPECTED_URL (attempt $MISMATCH_COUNT/6); waiting 10s to reclaim..."
+    echo "[tunnel] Assigned $ASSIGNED_URL instead of $EXPECTED_URL (attempt $MISMATCH_COUNT); waiting 8s to reclaim..."
     kill "$LT_PID" 2>/dev/null || true
     wait "$LT_PID" 2>/dev/null || true
-    sleep 10
+    sleep 8
     continue
   fi
 
   MISMATCH_COUNT=0
-  echo "Tunnel ready: $ASSIGNED_URL"
+  echo "Tunnel ready: $EXPECTED_URL"
 
   FAIL_STREAK=0
   while kill -0 "$LT_PID" 2>/dev/null; do
-    sleep 25
+    sleep 10
     if ! kill -0 "$LT_PID" 2>/dev/null; then
       break
     fi
-    if curl -fsS --max-time 8 -H "Bypass-Tunnel-Reminder: true" "$ASSIGNED_URL/health" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+    if curl -fsS --max-time 5 -H "Bypass-Tunnel-Reminder: true" "$EXPECTED_URL/health" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then
       FAIL_STREAK=0
     else
       FAIL_STREAK=$((FAIL_STREAK + 1))
-      echo "[tunnel] Healthcheck failed ($FAIL_STREAK/2) for $ASSIGNED_URL"
+      echo "[tunnel] Healthcheck failed ($FAIL_STREAK/2) for $EXPECTED_URL"
       if [ "$FAIL_STREAK" -ge 2 ]; then
         echo "[tunnel] Healthcheck failed twice, restarting tunnel..."
         kill "$LT_PID" 2>/dev/null || true
         wait "$LT_PID" 2>/dev/null || true
-        sleep 3
+        sleep 2
         break
       fi
     fi
