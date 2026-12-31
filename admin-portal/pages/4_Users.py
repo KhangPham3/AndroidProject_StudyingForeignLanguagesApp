@@ -68,11 +68,26 @@ for u in filtered:
         with c3:
             new_active = st.toggle("Hoạt động", value=u["is_active"], key=f"active_{u['user_id']}")
         with c4:
-            if st.button("Lưu", key=f"save_{u['user_id']}", type="primary", use_container_width=True):
+            save_clicked = st.button("Lưu", key=f"save_{u['user_id']}", type="primary", use_container_width=True)
+        new_full_name = st.text_input(
+            "Họ và tên (tự viết hoa chữ cái đầu mỗi từ khi lưu)",
+            value=u["full_name"],
+            key=f"name_{u['user_id']}",
+        )
+        if save_clicked:
+            cleaned_name = new_full_name.strip()
+            if len(cleaned_name) < 2:
+                st.error("Họ và tên phải có ít nhất 2 ký tự.")
+            else:
                 upd = safe_api_request(
                     "PUT",
                     f"/admin/users/{u['user_id']}",
-                    json={"role": new_role, "is_active": new_active, "current_level": new_level},
+                    json={
+                        "full_name": cleaned_name,
+                        "role": new_role,
+                        "is_active": new_active,
+                        "current_level": new_level,
+                    },
                 )
                 if upd and upd.status_code == 200:
                     st.success("Đã lưu.")

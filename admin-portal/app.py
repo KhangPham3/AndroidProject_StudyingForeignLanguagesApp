@@ -63,6 +63,80 @@ if not st.session_state.get("access_token") or "user" not in st.session_state:
                         st.error(f"Sai thông tin đăng nhập ({resp.status_code}).")
                 except Exception as exc:
                     st.error(f"Lỗi kết nối Backend: {exc}")
+
+            with st.expander("Quên mật khẩu?", expanded=False):
+                st.caption("Bước 1: Nhập email tài khoản để nhận mã OTP 6 số (hiệu lực 5 phút).")
+                with st.form("forgot_otp_form"):
+                    reset_email = st.text_input(
+                        "Email đăng ký",
+                        value=st.session_state.get("forgot_reset_email", ""),
+                        key="forgot_email_input",
+                    )
+                    send_otp_clicked = st.form_submit_button("Gửi mã OTP", use_container_width=True)
+                if send_otp_clicked:
+                    cleaned_email = reset_email.strip()
+                    if not cleaned_email or "@" not in cleaned_email:
+                        st.error("Vui lòng nhập địa chỉ email hợp lệ.")
+                    else:
+                        otp_resp = safe_api_request(
+                            "POST",
+                            "/auth/forgot-password",
+                            json={"email": cleaned_email},
+                            with_auth=False,
+                        )
+                        if otp_resp is not None:
+                            try:
+                                body = otp_resp.json()
+                            except Exception:
+                                body = {}
+                            if otp_resp.status_code == 200:
+                                st.session_state["forgot_reset_email"] = cleaned_email
+                                st.success(body.get("message", "Đã gửi mã OTP (nếu email tồn tại)."))
+                            elif otp_resp.status_code == 429:
+                                st.warning(body.get("detail", "Vui lòng đợi 60 giây trước khi gửi lại mã OTP."))
+                            else:
+                                st.error(body.get("detail", f"Không thể gửi mã OTP ({otp_resp.status_code})."))
+
+                st.divider()
+                st.caption("Bước 2: Nhập mã OTP 6 chữ số và mật khẩu mới.")
+                with st.form("reset_password_form"):
+                    confirm_email = st.text_input(
+                        "Email xác nhận",
+                        value=st.session_state.get("forgot_reset_email", ""),
+                        key="reset_email_input",
+                    )
+                    otp_code = st.text_input("Mã OTP (6 chữ số)", max_chars=6, key="reset_otp_input")
+                    new_pw = st.text_input("Mật khẩu mới", type="password", key="reset_new_pw_input")
+                    confirm_pw = st.text_input("Xác nhận mật khẩu mới", type="password", key="reset_confirm_pw_input")
+                    reset_clicked = st.form_submit_button("Đặt lại mật khẩu", type="primary", use_container_width=True)
+                if reset_clicked:
+                    cleaned_email = confirm_email.strip()
+                    cleaned_otp = otp_code.strip()
+                    if not cleaned_email or "@" not in cleaned_email:
+                        st.error("Vui lòng nhập email hợp lệ.")
+                    elif len(cleaned_otp) != 6 or not cleaned_otp.isdigit():
+                        st.error("Mã OTP phải gồm đúng 6 chữ số.")
+                    elif len(new_pw) < 6:
+                        st.error("Mật khẩu mới phải có ít nhất 6 ký tự.")
+                    elif new_pw != confirm_pw:
+                        st.error("Mật khẩu xác nhận không khớp.")
+                    else:
+                        reset_resp = safe_api_request(
+                            "POST",
+                            "/auth/reset-password",
+                            json={"email": cleaned_email, "otp": cleaned_otp, "new_password": new_pw},
+                            with_auth=False,
+                        )
+                        if reset_resp is not None:
+                            try:
+                                body = reset_resp.json()
+                            except Exception:
+                                body = {}
+                            if reset_resp.status_code == 200:
+                                st.session_state.pop("forgot_reset_email", None)
+                                st.success(body.get("message", "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập."))
+                            else:
+                                st.error(body.get("detail", f"Đặt lại mật khẩu thất bại ({reset_resp.status_code})."))
 else:
     assign_resp = safe_api_request("GET", "/assignments")
     items_resp = safe_api_request("GET", "/learning-items")
