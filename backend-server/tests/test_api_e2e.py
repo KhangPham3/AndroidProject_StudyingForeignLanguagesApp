@@ -113,12 +113,19 @@ async def test_auth_register_login_fcm_and_rbac(client: AsyncClient):
     assert me_resp.json()["email"] == "learner1@dnc.edu.vn"
     assert me_resp.json()["username"] == "khang_dnc"
 
+    # Learner cannot change their own full_name (Admin only)
+    blocked_name = await client.put(
+        "/api/v1/users/profile",
+        headers=headers,
+        json={"full_name": "Nguyen Van An"},
+    )
+    assert blocked_name.status_code == 403
+
     # Update profile with birth_date (auto-age) & multi-select target_levels / learning_goals
     prof_resp = await client.put(
         "/api/v1/users/profile",
         headers=headers,
         json={
-            "full_name": "Nguyen Van An",
             "birth_date": "2005-06-15",
             "gender": "MALE",
             "occupation": "STUDENT",
@@ -127,6 +134,7 @@ async def test_auth_register_login_fcm_and_rbac(client: AsyncClient):
         },
     )
     assert prof_resp.status_code == 200
+    assert prof_resp.json()["full_name"] == "Nguyen Van A"
     assert prof_resp.json()["occupation"] == "STUDENT"
     assert prof_resp.json()["birth_date"] == "2005-06-15"
     assert prof_resp.json()["age"] == 21

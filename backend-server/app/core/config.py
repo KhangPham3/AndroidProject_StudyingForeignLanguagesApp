@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     # Firebase Cloud Messaging
     FCM_CREDENTIALS_PATH: str = ""
 
+    # Gmail API (OAuth 2.0) for Forgot Password OTP
+    GMAIL_CLIENT_ID: str = ""
+    GMAIL_CLIENT_SECRET: str = ""
+    GMAIL_REFRESH_TOKEN: str = ""
+    GMAIL_SENDER_EMAIL: str = ""
+    GMAIL_SENDER_NAME: str = "English For Everyone"
+
     # Celery eager execution for local testing without Redis broker
     CELERY_TASK_ALWAYS_EAGER: bool = False
 

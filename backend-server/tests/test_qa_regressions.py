@@ -399,3 +399,68 @@ async def test_qa015_out_of_order_review_preserves_newer_dsr(test_env, client: A
     state_after = r_sync.json()["updated_states"][0]
     assert state_after["stability"] == pytest.approx(newer_stability)
     assert state_after["due_date"][:19] == newer_due[:19]
+
+
+@pytest.mark.asyncio
+async def test_full_name_capitalization_and_admin_only_edit(test_env, client: AsyncClient):
+    _, session_maker = test_env
+    _, admin_headers = await _register_and_login(
+        client, "adm_name_test", "adm_name_test@example.com", role=UserRole.ADMIN, db_session_maker=session_maker
+    )
+
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "vn_learner_name",
+            "email": "vn_learner_name@example.com",
+            "password": "Password@123",
+            "full_name": "  nguyễn   văn  khang ",
+            "current_level": "A1",
+        },
+    )
+    assert reg.status_code == 201
+    learner_data = reg.json()
+    learner_id = learner_data["user_id"]
+    assert learner_data["full_name"] == "Nguyễn Văn Khang"
+
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "vn_learner_name", "password": "Password@123"},
+    )
+    assert login.status_code == 200
+    learner_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # Learner cannot change their own full_name
+    blocked = await client.put(
+        "/api/v1/users/profile",
+        headers=learner_headers,
+        json={"full_name": "ten khac"},
+    )
+    assert blocked.status_code == 403
+
+    # Learner can update other profile fields without changing full_name
+    allowed_omit = await client.put(
+        "/api/v1/users/profile",
+        headers=learner_headers,
+        json={"occupation": "STUDENT", "target_levels": ["B2"]},
+    )
+    assert allowed_omit.status_code == 200
+    assert allowed_omit.json()["full_name"] == "Nguyễn Văn Khang"
+
+    # Learner sending unchanged full_name also succeeds
+    allowed_same = await client.put(
+        "/api/v1/users/profile",
+        headers=learner_headers,
+        json={"full_name": "nguyễn văn khang", "occupation": "STUDENT"},
+    )
+    assert allowed_same.status_code == 200
+    assert allowed_same.json()["full_name"] == "Nguyễn Văn Khang"
+
+    # ADMIN can update learner's full_name and it is capitalized per word
+    adm_upd = await client.put(
+        f"/api/v1/admin/users/{learner_id}",
+        headers=admin_headers,
+        json={"full_name": "trần   minh   khang"},
+    )
+    assert adm_upd.status_code == 200
+    assert adm_upd.json()["full_name"] == "Trần Minh Khang"

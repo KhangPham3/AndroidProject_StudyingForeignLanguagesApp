@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,15 +10,21 @@ from app.models.enums import UserRole
 from app.models.models import User
 from app.schemas.auth import (
     FcmTokenUpdateRequest,
+    ForgotPasswordRequest,
     LoginRequest,
+    MessageResponse,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenResponse,
     UserOut,
     UserProfileUpdateRequest,
     UserRecommendationsOut,
+    capitalize_each_word,
     compute_age_from_birth_date,
     parse_csv_codes,
 )
+from app.services.auth_service import request_password_reset, reset_password_with_otp
+from app.services.email_service import send_reset_otp_email
 from app.services.placement_service import CEFR_ORDER, build_personalized_recommendations
 
 router = APIRouter(tags=["Auth & Users"])
@@ -62,7 +68,7 @@ async def register_learner(payload: RegisterRequest, db: AsyncSession = Depends(
         username=username,
         email=email,
         password_hash=hash_password(payload.password),
-        full_name=payload.full_name.strip(),
+        full_name=capitalize_each_word(payload.full_name),
         birth_date=payload.birth_date,
         age=computed_age,
         gender=payload.gender.strip().upper() if payload.gender else None,
@@ -115,6 +121,38 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     )
 
 
+@router.post("/auth/forgot-password", response_model=MessageResponse)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    """Issue a 6-digit reset OTP in Redis (TTL 300s) and send via Gmail API in background."""
+    otp, norm_email = await request_password_reset(db=db, email=str(payload.email))
+    if otp is not None:
+        background_tasks.add_task(send_reset_otp_email, norm_email, otp)
+    return MessageResponse(
+        message="Nếu email tồn tại trong hệ thống, mã OTP 6 số đã được gửi và có hiệu lực trong 5 phút."
+    )
+
+
+@router.post("/auth/reset-password", response_model=MessageResponse)
+async def reset_password(
+    payload: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    """Verify 6-digit OTP from Redis and reset user password with Bcrypt."""
+    await reset_password_with_otp(
+        db=db,
+        email=str(payload.email),
+        otp=payload.otp,
+        new_password=payload.new_password,
+    )
+    return MessageResponse(
+        message="Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới."
+    )
+
+
 @router.get("/auth/me", response_model=UserOut)
 async def get_me(current_user: User = Depends(get_current_user)) -> User:
     """Return the authenticated user's profile."""
@@ -129,7 +167,14 @@ async def update_profile(
 ) -> User:
     """Update the authenticated user's profile for AI personalization."""
     if payload.full_name is not None:
-        current_user.full_name = payload.full_name.strip()
+        normalized_name = capitalize_each_word(payload.full_name)
+        if normalized_name != current_user.full_name:
+            if current_user.role != UserRole.ADMIN:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Chỉ quản trị viên (Admin) mới có thể thay đổi họ và tên.",
+                )
+            current_user.full_name = normalized_name
 
     if "birth_date" in payload.model_fields_set:
         if payload.birth_date is None:

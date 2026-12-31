@@ -16,7 +16,7 @@ from app.schemas.assignment import (
     AssignmentUpdate,
     SubmissionOut,
 )
-from app.schemas.auth import UserAdminUpdateRequest, UserOut
+from app.schemas.auth import UserAdminUpdateRequest, UserOut, capitalize_each_word
 from app.schemas.study import LearningItemCreate, LearningItemOut, LearningItemUpdate
 from app.services.co_grading_service import approve_submission, compute_agreement_analytics
 from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
@@ -220,6 +220,9 @@ async def update_user_admin(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Không thể tự hạ quyền tài khoản Admin đang đăng nhập.",
             )
+
+    if "full_name" in updates and updates["full_name"]:
+        updates["full_name"] = capitalize_each_word(updates["full_name"])
 
     for field_name, value in updates.items():
         setattr(user, field_name, value)

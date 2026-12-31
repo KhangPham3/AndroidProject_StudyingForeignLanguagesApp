@@ -15,6 +15,11 @@ def compute_age_from_birth_date(birth_date: date | None) -> int | None:
     return years
 
 
+def capitalize_each_word(name: str) -> str:
+    words = name.strip().split()
+    return " ".join((w[0].upper() + w[1:].lower()) if w else "" for w in words)
+
+
 def parse_csv_codes(raw: str | None) -> list[str]:
     if not raw:
         return []
@@ -135,10 +140,42 @@ class FcmTokenUpdateRequest(BaseModel):
     fcm_token: str = Field(min_length=1)
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=6, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_utf8_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Mật khẩu không được vượt quá 72 byte (UTF-8).")
+        return value
+
+
+class MessageResponse(BaseModel):
+    message: str
+
+
 class UserAdminUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=255)
     role: UserRole | None = None
     is_active: bool | None = None
     current_level: str | None = Field(default=None, max_length=50)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_and_capitalize_full_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = capitalize_each_word(value)
+        if len(normalized) < 2:
+            raise ValueError("Họ và tên phải có ít nhất 2 ký tự.")
+        return normalized
 
     @field_validator("current_level")
     @classmethod
