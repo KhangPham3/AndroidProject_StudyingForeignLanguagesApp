@@ -91,9 +91,14 @@ if not st.session_state.get("access_token") or "user" not in st.session_state:
                                 body = {}
                             if otp_resp.status_code == 200:
                                 st.session_state["forgot_reset_email"] = cleaned_email
-                                st.success(body.get("message", "Đã gửi mã OTP (nếu email tồn tại)."))
+                                st.success(
+                                    body.get(
+                                        "message",
+                                        "Mã OTP 6 chữ số đã được gửi tới email của bạn (hiệu lực 5 phút).",
+                                    )
+                                )
                             elif otp_resp.status_code == 429:
-                                st.warning(body.get("detail", "Vui lòng đợi 60 giây trước khi gửi lại mã OTP."))
+                                st.warning(body.get("detail", "Vui lòng đợi 30 giây trước khi gửi lại mã OTP."))
                             else:
                                 st.error(body.get("detail", f"Không thể gửi mã OTP ({otp_resp.status_code})."))
 
