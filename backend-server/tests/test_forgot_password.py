@@ -147,7 +147,7 @@ async def test_forgot_password_gmail_api_flow_and_reset(
     assert raw_stored is not None
     assert fake_redis.get(cooldown_key) == "1"
     assert 250 <= fake_redis.ttl(otp_key) <= 300
-    assert 40 <= fake_redis.ttl(cooldown_key) <= 60
+    assert 10 <= fake_redis.ttl(cooldown_key) <= 30
 
     stored = json.loads(raw_stored)
     otp = stored["otp"]
@@ -169,11 +169,20 @@ async def test_forgot_password_gmail_api_flow_and_reset(
     assert len(decoded_parts) == 2
     assert all(otp in body for body in decoded_parts)
 
-    # Resending within 60s returns 429
+    # Resending within 30s returns 429
     too_soon = await client.post("/api/v1/auth/forgot-password", json={"email": email})
     assert too_soon.status_code == 429
 
-    # Valid OTP resets password and removes Redis key
+    # Step 2: verify-otp rejects wrong OTP (400) and accepts valid OTP (200) while keeping key for step 3
+    wrong_otp = "000000" if otp != "000000" else "999999"
+    bad_verify = await client.post("/api/v1/auth/verify-otp", json={"email": email, "otp": wrong_otp})
+    assert bad_verify.status_code == 400
+    ok_verify = await client.post("/api/v1/auth/verify-otp", json={"email": email, "otp": otp})
+    assert ok_verify.status_code == 200
+    assert fake_redis.get(otp_key) is not None
+    assert json.loads(fake_redis.get(otp_key)).get("verified") is True
+
+    # Step 3: Valid OTP resets password and removes Redis key
     reset_resp = await client.post(
         "/api/v1/auth/reset-password",
         json={"email": email, "otp": otp, "new_password": new_pw},
@@ -206,14 +215,15 @@ async def test_forgot_password_fallback_logs_otp_and_nonexistent_email_is_silent
         resp = await client.post("/api/v1/auth/forgot-password", json={"email": email})
 
     assert resp.status_code == 200
+    assert "nếu email tồn tại" not in resp.json()["message"].lower()
     stored = json.loads(fake_redis.get(f"pwd_reset:{email}"))
     assert stored["otp"] in caplog.text
     assert "EMAIL FALLBACK" in caplog.text
 
-    # Non-existent email still returns 200 and stores no OTP key
+    # Non-existent email is rejected directly at step 1 (404) and stores no OTP key
     ghost_email = "nobody_here@example.com"
     ghost_resp = await client.post("/api/v1/auth/forgot-password", json={"email": ghost_email})
-    assert ghost_resp.status_code == 200
+    assert ghost_resp.status_code == 404
     assert fake_redis.get(f"pwd_reset:{ghost_email}") is None
 
 

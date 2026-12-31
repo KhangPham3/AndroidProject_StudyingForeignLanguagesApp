@@ -16,7 +16,7 @@ from app.models.models import User
 logger = logging.getLogger(__name__)
 
 OTP_TTL_SECONDS = 300
-COOLDOWN_TTL_SECONDS = 60
+COOLDOWN_TTL_SECONDS = 30
 MAX_OTP_ATTEMPTS = 5
 
 
@@ -114,13 +114,25 @@ def get_otp_redis() -> Any:
     return _fallback_store
 
 
-async def request_password_reset(db: AsyncSession, email: str) -> tuple[str | None, str]:
-    """Generate and store a 6-digit reset OTP in Redis with 60s resend cooldown.
+async def request_password_reset(db: AsyncSession, email: str) -> tuple[str, str]:
+    """Verify email exists and is active, enforce 30s resend cooldown, and store 6-digit OTP in Redis.
 
-    Returns (otp, normalized_email) when an active user exists; (None, normalized_email) otherwise.
-    Raises HTTP 429 if requested again within COOLDOWN_TTL_SECONDS.
+    Raises HTTP 404 when unregistered, HTTP 403 when disabled, and HTTP 429 within cooldown.
     """
     norm_email = email.strip().lower()
+    res = await db.execute(select(User).where(func.lower(User.email) == norm_email))
+    user = res.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Email này chưa được đăng ký trong hệ thống.",
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản gắn với email này đã bị vô hiệu hóa.",
+        )
+
     r = get_otp_redis()
     cooldown_key = f"pwd_reset_cooldown:{norm_email}"
 
@@ -128,24 +140,62 @@ async def request_password_reset(db: AsyncSession, email: str) -> tuple[str | No
     if not acquired:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Bạn vừa yêu cầu mã OTP. Vui lòng đợi 60 giây trước khi gửi lại.",
+            detail="Bạn vừa yêu cầu mã OTP. Vui lòng đợi 30 giây trước khi gửi lại.",
         )
-
-    res = await db.execute(
-        select(User).where(
-            func.lower(User.email) == norm_email,
-            User.is_active.is_(True),
-        )
-    )
-    user = res.scalar_one_or_none()
-    if user is None:
-        return None, norm_email
 
     otp = f"{secrets.randbelow(1000000):06d}"
     otp_key = f"pwd_reset:{norm_email}"
     payload = json.dumps({"otp": otp, "attempts": 0})
     r.setex(otp_key, OTP_TTL_SECONDS, payload)
     return otp, norm_email
+
+
+async def verify_reset_otp(email: str, otp: str) -> None:
+    """Validate 6-digit OTP in Redis without consuming it so step 3 can reset the password."""
+    norm_email = email.strip().lower()
+    r = get_otp_redis()
+    otp_key = f"pwd_reset:{norm_email}"
+
+    raw = r.get(otp_key)
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mã OTP không tồn tại hoặc đã hết hạn. Vui lòng yêu cầu mã mới.",
+        )
+
+    try:
+        data = json.loads(raw)
+        stored_otp = str(data.get("otp", ""))
+        attempts = int(data.get("attempts", 0))
+    except Exception:
+        r.delete(otp_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mã OTP không hợp lệ. Vui lòng yêu cầu mã mới.",
+        )
+
+    remaining_ttl = r.ttl(otp_key)
+    ttl_to_keep = remaining_ttl if isinstance(remaining_ttl, int) and remaining_ttl > 0 else OTP_TTL_SECONDS
+
+    if not secrets.compare_digest(stored_otp, otp.strip()):
+        attempts += 1
+        if attempts >= MAX_OTP_ATTEMPTS:
+            r.delete(otp_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn đã nhập sai mã OTP quá số lần cho phép (5 lần). Vui lòng yêu cầu mã mới.",
+            )
+        r.setex(otp_key, ttl_to_keep, json.dumps({"otp": stored_otp, "attempts": attempts}))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Mã OTP không chính xác. Bạn còn {MAX_OTP_ATTEMPTS - attempts} lần thử.",
+        )
+
+    r.setex(
+        otp_key,
+        ttl_to_keep,
+        json.dumps({"otp": stored_otp, "attempts": attempts, "verified": True}),
+    )
 
 
 async def reset_password_with_otp(

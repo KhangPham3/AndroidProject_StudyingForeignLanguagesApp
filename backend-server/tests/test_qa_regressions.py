@@ -464,3 +464,107 @@ async def test_full_name_capitalization_and_admin_only_edit(test_env, client: As
     )
     assert adm_upd.status_code == 200
     assert adm_upd.json()["full_name"] == "Trần Minh Khang"
+
+
+@pytest.mark.asyncio
+async def test_admin_create_and_edit_staff_accounts(test_env, client: AsyncClient):
+    _, session_maker = test_env
+    _, admin_h = await _register_and_login(
+        client, "adm_creator", "adm_creator@example.com", role=UserRole.ADMIN, db_session_maker=session_maker
+    )
+    _, lec_h = await _register_and_login(
+        client, "lec_blocked", "lec_blocked@example.com", role=UserRole.LECTURER, db_session_maker=session_maker
+    )
+    _, lrn_h = await _register_and_login(
+        client, "lrn_blocked", "lrn_blocked@example.com", role=UserRole.LEARNER, db_session_maker=session_maker
+    )
+
+    payload_lec = {
+        "username": "gv_moi_1",
+        "email": "gv_moi_1@example.com",
+        "password": "Password123!",
+        "full_name": "  nguyễn thị  giảng viên ",
+        "role": "LECTURER",
+        "current_level": "C2",
+        "gender": "FEMALE",
+        "is_active": True,
+    }
+    assert (await client.post("/api/v1/admin/users", headers=lec_h, json=payload_lec)).status_code == 403
+    assert (await client.post("/api/v1/admin/users", headers=lrn_h, json=payload_lec)).status_code == 403
+
+    r_lec = await client.post("/api/v1/admin/users", headers=admin_h, json=payload_lec)
+    assert r_lec.status_code == 201
+    lec_created = r_lec.json()
+    assert lec_created["full_name"] == "Nguyễn Thị Giảng Viên"
+    assert lec_created["role"] == "LECTURER"
+    assert lec_created["current_level"] == "C2"
+
+    # Duplicate username or email -> 409
+    dup_u = await client.post(
+        "/api/v1/admin/users",
+        headers=admin_h,
+        json={**payload_lec, "email": "unique_other@example.com"},
+    )
+    assert dup_u.status_code == 409
+    dup_e = await client.post(
+        "/api/v1/admin/users",
+        headers=admin_h,
+        json={**payload_lec, "username": "unique_other_u"},
+    )
+    assert dup_e.status_code == 409
+
+    # Create a second ADMIN account
+    r_adm2 = await client.post(
+        "/api/v1/admin/users",
+        headers=admin_h,
+        json={
+            "username": "adm_moi_2",
+            "email": "adm_moi_2@example.com",
+            "password": "AdminPassword1!",
+            "full_name": "trần quản trị",
+            "role": "ADMIN",
+            "current_level": "C2",
+        },
+    )
+    assert r_adm2.status_code == 201
+    adm2_id = r_adm2.json()["user_id"]
+    assert r_adm2.json()["full_name"] == "Trần Quản Trị"
+
+    # Both newly created accounts can log in
+    assert (await client.post("/api/v1/auth/login", json={"username": "gv_moi_1", "password": "Password123!"})).status_code == 200
+    assert (await client.post("/api/v1/auth/login", json={"username": "adm_moi_2", "password": "AdminPassword1!"})).status_code == 200
+
+    # Admin updates LECTURER full info including username, email, level, gender, birth_date, password
+    upd_lec = await client.put(
+        f"/api/v1/admin/users/{lec_created['user_id']}",
+        headers=admin_h,
+        json={
+            "full_name": "lê  thị  cập nhật",
+            "username": "gv_updated_1",
+            "email": "gv_updated_1@example.com",
+            "current_level": "C1",
+            "gender": "FEMALE",
+            "birth_date": "1990-04-12",
+            "password": "NewLecPassword9!",
+        },
+    )
+    assert upd_lec.status_code == 200
+    body_lec = upd_lec.json()
+    assert body_lec["full_name"] == "Lê Thị Cập Nhật"
+    assert body_lec["username"] == "gv_updated_1"
+    assert body_lec["email"] == "gv_updated_1@example.com"
+    assert body_lec["current_level"] == "C1"
+    assert body_lec["birth_date"] == "1990-04-12"
+
+    # Old password fails (401), new password succeeds (200)
+    assert (await client.post("/api/v1/auth/login", json={"username": "gv_updated_1", "password": "Password123!"})).status_code == 401
+    assert (await client.post("/api/v1/auth/login", json={"username": "gv_updated_1", "password": "NewLecPassword9!"})).status_code == 200
+
+    # Admin updates another ADMIN's info
+    upd_adm2 = await client.put(
+        f"/api/v1/admin/users/{adm2_id}",
+        headers=admin_h,
+        json={"full_name": "phạm quản trị hai", "current_level": "C2"},
+    )
+    assert upd_adm2.status_code == 200
+    assert upd_adm2.json()["full_name"] == "Phạm Quản Trị Hai"

@@ -19,11 +19,12 @@ from app.schemas.auth import (
     UserOut,
     UserProfileUpdateRequest,
     UserRecommendationsOut,
+    VerifyOtpRequest,
     capitalize_each_word,
     compute_age_from_birth_date,
     parse_csv_codes,
 )
-from app.services.auth_service import request_password_reset, reset_password_with_otp
+from app.services.auth_service import request_password_reset, reset_password_with_otp, verify_reset_otp
 from app.services.email_service import send_reset_otp_email
 from app.services.placement_service import CEFR_ORDER, build_personalized_recommendations
 
@@ -127,13 +128,19 @@ async def forgot_password(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
-    """Issue a 6-digit reset OTP in Redis (TTL 300s) and send via Gmail API in background."""
+    """Verify email exists, issue a 6-digit reset OTP in Redis (TTL 300s), and send via Gmail API."""
     otp, norm_email = await request_password_reset(db=db, email=str(payload.email))
-    if otp is not None:
-        background_tasks.add_task(send_reset_otp_email, norm_email, otp)
+    background_tasks.add_task(send_reset_otp_email, norm_email, otp)
     return MessageResponse(
-        message="Nếu email tồn tại trong hệ thống, mã OTP 6 số đã được gửi và có hiệu lực trong 5 phút."
+        message="Mã OTP 6 chữ số đã được gửi tới email của bạn (hiệu lực 5 phút)."
     )
+
+
+@router.post("/auth/verify-otp", response_model=MessageResponse)
+async def verify_otp(payload: VerifyOtpRequest) -> MessageResponse:
+    """Verify 6-digit reset OTP in Redis without deleting it so step 3 can set the new password."""
+    await verify_reset_otp(email=str(payload.email), otp=payload.otp)
+    return MessageResponse(message="Xác thực mã OTP thành công. Vui lòng nhập mật khẩu mới.")
 
 
 @router.post("/auth/reset-password", response_model=MessageResponse)

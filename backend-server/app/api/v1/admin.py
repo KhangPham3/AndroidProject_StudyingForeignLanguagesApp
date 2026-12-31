@@ -1,11 +1,12 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import require_roles
+from app.core.security import hash_password
 from app.models.enums import SubmissionStatus, UserRole
 from app.models.models import Assignment, LearningItem, Submission, User
 from app.schemas.assignment import (
@@ -16,7 +17,13 @@ from app.schemas.assignment import (
     AssignmentUpdate,
     SubmissionOut,
 )
-from app.schemas.auth import UserAdminUpdateRequest, UserOut, capitalize_each_word
+from app.schemas.auth import (
+    UserAdminCreateRequest,
+    UserAdminUpdateRequest,
+    UserOut,
+    capitalize_each_word,
+    compute_age_from_birth_date,
+)
 from app.schemas.study import LearningItemCreate, LearningItemOut, LearningItemUpdate
 from app.services.co_grading_service import approve_submission, compute_agreement_analytics
 from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
@@ -195,6 +202,58 @@ async def list_users(
     return list(res.scalars().all())
 
 
+@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+async def create_user_admin(
+    payload: UserAdminCreateRequest,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Create a new ADMIN, LECTURER, or LEARNER account (ADMIN only)."""
+    username = payload.username.strip().lower()
+    email = str(payload.email).strip().lower()
+
+    dup_user = await db.execute(select(User).where(func.lower(User.username) == username))
+    if dup_user.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tên đăng nhập đã tồn tại.",
+        )
+
+    dup_email = await db.execute(select(User).where(func.lower(User.email) == email))
+    if dup_email.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email đã được đăng ký.",
+        )
+
+    computed_age = None
+    if payload.birth_date is not None:
+        computed_age = compute_age_from_birth_date(payload.birth_date)
+        if computed_age is None or computed_age < 6 or computed_age > 120:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Ngày sinh không hợp lệ (tuổi từ 6 đến 120).",
+            )
+
+    user = User(
+        username=username,
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=capitalize_each_word(payload.full_name),
+        role=payload.role,
+        current_level=payload.current_level,
+        target_level=payload.current_level if payload.role != UserRole.LEARNER else "B2",
+        birth_date=payload.birth_date,
+        age=computed_age,
+        gender=payload.gender.strip().upper() if payload.gender else None,
+        is_active=payload.is_active,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
 @router.put("/users/{user_id}", response_model=UserOut)
 async def update_user_admin(
     user_id: UUID,
@@ -202,7 +261,7 @@ async def update_user_admin(
     current_user: User = Depends(require_roles(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Update user role, level, or active status (ADMIN only)."""
+    """Update user account info including staff name/username/email/password/level/role (ADMIN only)."""
     res = await db.execute(select(User).where(User.user_id == user_id))
     user = res.scalar_one_or_none()
     if user is None:
@@ -220,6 +279,47 @@ async def update_user_admin(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Không thể tự hạ quyền tài khoản Admin đang đăng nhập.",
             )
+
+    if "username" in updates and updates["username"] is not None:
+        norm_username = updates["username"].strip().lower()
+        dup_u = await db.execute(
+            select(User).where(func.lower(User.username) == norm_username, User.user_id != user.user_id)
+        )
+        if dup_u.scalar_one_or_none() is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Tên đăng nhập đã tồn tại.")
+        updates["username"] = norm_username
+
+    if "email" in updates and updates["email"] is not None:
+        norm_email = str(updates["email"]).strip().lower()
+        dup_e = await db.execute(
+            select(User).where(func.lower(User.email) == norm_email, User.user_id != user.user_id)
+        )
+        if dup_e.scalar_one_or_none() is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email đã được đăng ký.")
+        updates["email"] = norm_email
+
+    new_password = updates.pop("password", None)
+    if new_password:
+        user.password_hash = hash_password(new_password)
+
+    if "birth_date" in updates:
+        bdate = updates.pop("birth_date")
+        if bdate is None:
+            user.birth_date = None
+            user.age = None
+        else:
+            computed_age = compute_age_from_birth_date(bdate)
+            if computed_age is None or computed_age < 6 or computed_age > 120:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Ngày sinh không hợp lệ (tuổi từ 6 đến 120).",
+                )
+            user.birth_date = bdate
+            user.age = computed_age
+
+    if "gender" in updates:
+        raw_g = updates["gender"]
+        updates["gender"] = raw_g.strip().upper() if raw_g else None
 
     if "full_name" in updates and updates["full_name"]:
         updates["full_name"] = capitalize_each_word(updates["full_name"])
