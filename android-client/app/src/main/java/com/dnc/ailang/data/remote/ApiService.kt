@@ -19,6 +19,9 @@ interface ApiService {
     @POST("api/v1/auth/forgot-password")
     suspend fun forgotPassword(@Body body: ForgotPasswordRequestDto): Response<MessageResponseDto>
 
+    @POST("api/v1/auth/verify-otp")
+    suspend fun verifyResetOtp(@Body body: VerifyOtpRequestDto): Response<MessageResponseDto>
+
     @POST("api/v1/auth/reset-password")
     suspend fun resetPassword(@Body body: ResetPasswordRequestDto): Response<MessageResponseDto>
 
@@ -111,6 +114,9 @@ interface ApiService {
 
     @GET("api/v1/admin/users")
     suspend fun getAdminUsers(): Response<List<UserDto>>
+
+    @POST("api/v1/admin/users")
+    suspend fun createAdminUser(@Body body: UserAdminCreateDto): Response<UserDto>
 
     @PUT("api/v1/admin/users/{user_id}")
     suspend fun updateAdminUser(

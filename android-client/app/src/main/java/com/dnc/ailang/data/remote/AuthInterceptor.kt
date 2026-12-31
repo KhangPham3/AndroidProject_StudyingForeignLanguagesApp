@@ -35,6 +35,7 @@ class AuthInterceptor(
         val isAuthEndpoint = path.contains("/auth/login") ||
             path.contains("/auth/register") ||
             path.contains("/auth/forgot-password") ||
+            path.contains("/auth/verify-otp") ||
             path.contains("/auth/reset-password")
 
         val usedToken = tokenStore.getToken()

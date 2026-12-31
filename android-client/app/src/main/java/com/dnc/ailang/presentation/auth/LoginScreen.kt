@@ -1,5 +1,6 @@
 package com.dnc.ailang.presentation.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -36,20 +37,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
 import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.presentation.components.AppBrandBadge
@@ -101,18 +103,50 @@ fun LoginScreen(
         }
     }
 
-    LoginContent(
-        uiState = uiState,
-        onLogin = viewModel::login,
-        onRegister = viewModel::register,
-        onClearMessages = viewModel::clearMessages,
-        onOpenForgotPassword = viewModel::openForgotPasswordDialog,
-        onDismissForgotPassword = viewModel::dismissForgotPasswordDialog,
-        onBackForgotEmailStep = viewModel::backToForgotEmailStep,
-        onRequestResetOtp = viewModel::requestPasswordResetOtp,
-        onResendResetOtp = viewModel::resendPasswordResetOtp,
-        onSubmitResetPassword = viewModel::submitResetPassword,
-    )
+    BackHandler(enabled = uiState.showForgotFlow) {
+        viewModel.goBackForgotStep()
+    }
+
+    AnimatedContent(
+        targetState = uiState.showForgotFlow,
+        transitionSpec = {
+            val forward = targetState
+            (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { w ->
+                if (forward) w / 4 else -w / 4
+            } + fadeIn(tween(220)))
+                .togetherWith(
+                    slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { w ->
+                        if (forward) -w / 5 else w / 5
+                    } + fadeOut(tween(180))
+                )
+        },
+        label = "auth_vs_forgot_screen",
+    ) { inForgotFlow ->
+        if (inForgotFlow) {
+            ForgotPasswordScreen(
+                step = uiState.forgotStep,
+                email = uiState.forgotEmail,
+                isLoading = uiState.forgotLoading,
+                errorMessage = uiState.forgotError,
+                infoMessage = uiState.forgotMessage,
+                cooldownSeconds = uiState.forgotCooldownSec,
+                onBack = viewModel::goBackForgotStep,
+                onChangeEmail = viewModel::backToForgotEmailStep,
+                onSendOtp = viewModel::requestPasswordResetOtp,
+                onResendOtp = viewModel::resendPasswordResetOtp,
+                onVerifyOtp = viewModel::verifyPasswordResetOtp,
+                onSubmitReset = viewModel::submitResetPassword,
+            )
+        } else {
+            LoginContent(
+                uiState = uiState,
+                onLogin = viewModel::login,
+                onRegister = viewModel::register,
+                onClearMessages = viewModel::clearMessages,
+                onOpenForgotPassword = viewModel::openForgotPasswordDialog,
+            )
+        }
+    }
 }
 
 @Composable
@@ -122,11 +156,6 @@ fun LoginContent(
     onRegister: (username: String, email: String, password: String, fullName: String) -> Unit,
     onClearMessages: () -> Unit,
     onOpenForgotPassword: (initialEmail: String) -> Unit = {},
-    onDismissForgotPassword: () -> Unit = {},
-    onBackForgotEmailStep: () -> Unit = {},
-    onRequestResetOtp: (email: String) -> Unit = {},
-    onResendResetOtp: () -> Unit = {},
-    onSubmitResetPassword: (otp: String, newPassword: String, confirmPassword: String) -> Unit = { _, _, _ -> },
 ) {
     var isRegisterMode by remember { mutableStateOf(false) }
     var fullName by remember { mutableStateOf("") }
@@ -462,6 +491,8 @@ fun LoginContent(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = AilangPalette.Cobalt,
+                                                maxLines = 1,
+                                                softWrap = false,
                                             )
                                         }
                                     }
@@ -547,239 +578,380 @@ fun LoginContent(
                 .padding(top = 12.dp, end = 16.dp),
         )
     }
-
-    if (uiState.showForgotDialog) {
-        ForgotPasswordDialog(
-            step = uiState.forgotStep,
-            initialEmail = uiState.forgotEmail,
-            isLoading = uiState.forgotLoading,
-            errorMessage = uiState.forgotError,
-            infoMessage = uiState.forgotMessage,
-            cooldownSeconds = uiState.forgotCooldownSec,
-            onDismiss = onDismissForgotPassword,
-            onBackToEmail = onBackForgotEmailStep,
-            onSendOtp = onRequestResetOtp,
-            onResendOtp = onResendResetOtp,
-            onSubmitReset = onSubmitResetPassword,
-        )
-    }
 }
 
 @Composable
-private fun ForgotPasswordDialog(
+private fun ForgotPasswordScreen(
     step: Int,
-    initialEmail: String,
+    email: String,
     isLoading: Boolean,
     errorMessage: String?,
     infoMessage: String?,
     cooldownSeconds: Int,
-    onDismiss: () -> Unit,
-    onBackToEmail: () -> Unit,
+    onBack: () -> Unit,
+    onChangeEmail: () -> Unit,
     onSendOtp: (email: String) -> Unit,
     onResendOtp: () -> Unit,
-    onSubmitReset: (otp: String, newPassword: String, confirmPassword: String) -> Unit,
+    onVerifyOtp: (otp: String) -> Unit,
+    onSubmitReset: (newPassword: String, confirmPassword: String) -> Unit,
 ) {
-    var emailInput by remember(initialEmail) { mutableStateOf(initialEmail) }
-    var otpInput by remember(step) { mutableStateOf("") }
-    var newPassword by remember(step) { mutableStateOf("") }
-    var confirmPassword by remember(step) { mutableStateOf("") }
+    val soundManager = LocalUiSoundManager.current
+    var emailInput by remember(email) { mutableStateOf(email) }
+    var otpInput by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var showNewPw by remember { mutableStateOf(false) }
     var showConfirmPw by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = { if (!isLoading) onDismiss() },
-        containerColor = AilangPalette.PureWhite,
-        title = {
-            Text(
-                text = if (step == 1) "Quên mật khẩu" else "Nhập mã OTP",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = AilangPalette.SlateInk,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (step == 1) {
-                    Text(
-                        text = "Nhập email đã đăng ký để nhận mã OTP 6 chữ số (hiệu lực 5 phút).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AilangPalette.MutedSlate,
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = AilangPalette.Cobalt,
+        unfocusedBorderColor = AilangPalette.SoftBorder,
+        focusedContainerColor = AilangPalette.PearlCanvas.copy(alpha = 0.45f),
+        unfocusedContainerColor = AilangPalette.PearlCanvas.copy(alpha = 0.45f),
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AilangPalette.PearlCanvas),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(
+                    onClick = {
+                        if (!isLoading) {
+                            soundManager?.play(UiSoundCue.TAP)
+                            soundManager?.vibrate(UiHapticStyle.TAP)
+                            onBack()
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Quay lại",
+                        tint = AilangPalette.SlateInk,
                     )
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = { emailInput = it },
-                        label = { Text("Email") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Email,
-                                contentDescription = null,
-                                tint = AilangPalette.MutedSlate,
-                            )
+                }
+                Text(
+                    text = "Khôi phục mật khẩu",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AilangPalette.SlateInk,
+                )
+                ThemeQuickToggleButton()
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 3-step indicator
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(1 to "1. Gmail", 2 to "2. Mã OTP", 3 to "3. Mật khẩu").forEach { (idx, label) ->
+                    val active = step == idx
+                    val done = step > idx
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            active -> AilangPalette.Cobalt
+                            done -> AilangPalette.MintBg
+                            else -> AilangPalette.SoftMist
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = initialEmail,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AilangPalette.Cobalt,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onBackToEmail, enabled = !isLoading) {
-                            Text("Đổi email", style = MaterialTheme.typography.labelSmall)
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active || done) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    active -> Color.White
+                                    done -> AilangPalette.MintInk
+                                    else -> AilangPalette.MutedSlate
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
-                    OutlinedTextField(
-                        value = otpInput,
-                        onValueChange = { raw ->
-                            otpInput = raw.filter { it.isDigit() }.take(6)
-                        },
-                        label = { Text("Mã OTP (6 chữ số)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = newPassword,
-                        onValueChange = { newPassword = it },
-                        label = { Text("Mật khẩu mới") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = AilangPalette.MutedSlate,
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showNewPw = !showNewPw }) {
-                                Icon(
-                                    imageVector = if (showNewPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null,
-                                    tint = AilangPalette.MutedSlate,
-                                )
-                            }
-                        },
-                        visualTransformation = if (showNewPw) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
-                        label = { Text("Xác nhận mật khẩu mới") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = AilangPalette.MutedSlate,
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showConfirmPw = !showConfirmPw }) {
-                                Icon(
-                                    imageVector = if (showConfirmPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null,
-                                    tint = AilangPalette.MutedSlate,
-                                )
-                            }
-                        },
-                        visualTransformation = if (showConfirmPw) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextButton(
-                        onClick = onResendOtp,
-                        enabled = !isLoading && cooldownSeconds <= 0,
-                    ) {
-                        Text(
-                            text = if (cooldownSeconds > 0) {
-                                "Gửi lại mã OTP sau ${cooldownSeconds}s"
-                            } else {
-                                "Gửi lại mã OTP"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-
-                if (!infoMessage.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(AilangPalette.MintBg)
-                            .padding(10.dp),
-                    ) {
-                        Text(
-                            text = infoMessage,
-                            color = AilangPalette.MintInk,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(AilangPalette.CoralBg)
-                            .padding(10.dp),
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            color = AilangPalette.CoralInk,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = !isLoading,
-                colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Cobalt),
-                onClick = {
-                    if (step == 1) {
-                        onSendOtp(emailInput)
-                    } else {
-                        onSubmitReset(otpInput, newPassword, confirmPassword)
-                    }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { w ->
+                        if (forward) w / 4 else -w / 4
+                    } + fadeIn(tween(200)))
+                        .togetherWith(
+                            slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { w ->
+                                if (forward) -w / 5 else w / 5
+                            } + fadeOut(tween(160))
+                        )
                 },
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                label = "forgot_step_transition",
+            ) { currentStep ->
+                SoftCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        when (currentStep) {
+                            1 -> {
+                                Text(
+                                    text = "Nhập Gmail đã đăng ký",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AilangPalette.SlateInk,
+                                )
+                                Text(
+                                    text = "Hệ thống sẽ gửi mã OTP gồm 6 chữ số về Gmail của bạn qua OAuth 2.0 (mã có hiệu lực 5 phút).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AilangPalette.MutedSlate,
+                                )
+                                OutlinedTextField(
+                                    value = emailInput,
+                                    onValueChange = { emailInput = it },
+                                    label = { Text("Gmail đăng ký") },
+                                    placeholder = { Text("VD: ban@gmail.com") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Email,
+                                            contentDescription = null,
+                                            tint = AilangPalette.MutedSlate,
+                                        )
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    singleLine = true,
+                                    enabled = !isLoading,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                ForgotStatusBanners(infoMessage, errorMessage)
+                                BouncyPrimaryButton(
+                                    text = "Gửi mã OTP",
+                                    isLoading = isLoading,
+                                    onClick = { onSendOtp(emailInput) },
+                                )
+                            }
+
+                            2 -> {
+                                Text(
+                                    text = "Xác nhận mã OTP",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AilangPalette.SlateInk,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Đã gửi tới: $email",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AilangPalette.Cobalt,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = onChangeEmail, enabled = !isLoading) {
+                                        Text("Đổi email", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = otpInput,
+                                    onValueChange = { raw ->
+                                        otpInput = raw.filter { it.isDigit() }.take(6)
+                                    },
+                                    label = { Text("Mã OTP (6 chữ số)") },
+                                    placeholder = { Text("Nhập 6 số từ Gmail") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Pin,
+                                            contentDescription = null,
+                                            tint = AilangPalette.MutedSlate,
+                                        )
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    enabled = !isLoading,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                ForgotStatusBanners(infoMessage, errorMessage)
+                                BouncyPrimaryButton(
+                                    text = "Xác nhận mã OTP",
+                                    isLoading = isLoading,
+                                    onClick = { onVerifyOtp(otpInput) },
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        soundManager?.play(UiSoundCue.TAP)
+                                        soundManager?.vibrate(UiHapticStyle.TAP)
+                                        onResendOtp()
+                                    },
+                                    enabled = !isLoading && cooldownSeconds <= 0,
+                                    border = BorderStroke(1.dp, AilangPalette.SoftBorder),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp),
+                                ) {
+                                    Text(
+                                        text = if (cooldownSeconds > 0) {
+                                            "Gửi lại mã OTP (${cooldownSeconds}s)"
+                                        } else {
+                                            "Không thấy mã? Gửi lại"
+                                        },
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (cooldownSeconds > 0) AilangPalette.MutedSlate else AilangPalette.Cobalt,
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = AilangPalette.MintInk,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Text(
+                                        text = "Đặt lại mật khẩu mới",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AilangPalette.SlateInk,
+                                    )
+                                }
+                                Text(
+                                    text = "Mã OTP đã được xác thực cho $email. Hãy nhập mật khẩu mới (tối thiểu 6 ký tự).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AilangPalette.MutedSlate,
+                                )
+                                OutlinedTextField(
+                                    value = newPassword,
+                                    onValueChange = { newPassword = it },
+                                    label = { Text("Mật khẩu mới") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = AilangPalette.MutedSlate,
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showNewPw = !showNewPw }) {
+                                            Icon(
+                                                imageVector = if (showNewPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                tint = AilangPalette.MutedSlate,
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showNewPw) VisualTransformation.None else PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    enabled = !isLoading,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = confirmPassword,
+                                    onValueChange = { confirmPassword = it },
+                                    label = { Text("Xác nhận mật khẩu mới") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = AilangPalette.MutedSlate,
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showConfirmPw = !showConfirmPw }) {
+                                            Icon(
+                                                imageVector = if (showConfirmPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                tint = AilangPalette.MutedSlate,
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showConfirmPw) VisualTransformation.None else PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    enabled = !isLoading,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                ForgotStatusBanners(infoMessage, errorMessage)
+                                BouncyPrimaryButton(
+                                    text = "Lưu mật khẩu mới",
+                                    isLoading = isLoading,
+                                    onClick = { onSubmitReset(newPassword, confirmPassword) },
+                                )
+                            }
+                        }
+                    }
                 }
-                Text(if (step == 1) "Gửi mã OTP" else "Đặt lại mật khẩu")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isLoading) {
-                Text("Đóng")
-            }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun ForgotStatusBanners(
+    infoMessage: String?,
+    errorMessage: String?,
+) {
+    if (!infoMessage.isNullOrBlank()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(AilangPalette.MintBg)
+                .padding(10.dp),
+        ) {
+            Text(
+                text = infoMessage,
+                color = AilangPalette.MintInk,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+    if (!errorMessage.isNullOrBlank()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(AilangPalette.CoralBg)
+                .padding(10.dp),
+        ) {
+            Text(
+                text = errorMessage,
+                color = AilangPalette.CoralInk,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
 }
 
 @Composable

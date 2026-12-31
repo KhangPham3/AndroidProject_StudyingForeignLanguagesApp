@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -133,6 +134,8 @@ fun ProfileScreen(
     val autoAge = remember(birthDateIso, user?.age) {
         computeAgeFromIso(birthDateIso) ?: user?.age
     }
+    val isStaff = user?.role == UserRole.ADMIN || user?.role == UserRole.LECTURER
+    val uiSoundManager = LocalUiSoundManager.current
 
     val genderOptions = remember { listOf("MALE" to "Nam", "FEMALE" to "Nữ", "OTHER" to "Khác") }
     val occupationOptions = remember {
@@ -269,7 +272,11 @@ fun ProfileScreen(
                                 textColor = AilangPalette.SlateInk,
                             )
                             SoftPill(
-                                text = "${user.currentLevel} → ${user.targetLevels.joinToString(", ")}",
+                                text = if (isStaff) {
+                                    "Trình độ cao nhất: ${user.currentLevel}"
+                                } else {
+                                    "${user.currentLevel} → ${user.targetLevels.joinToString(", ")}"
+                                },
                                 backgroundColor = AilangPalette.SoftCobaltBg,
                                 textColor = AilangPalette.Cobalt,
                             )
@@ -346,7 +353,11 @@ fun ProfileScreen(
         SoftCard(padding = 16.dp) {
             SectionHeader(
                 title = "Thông tin cá nhân",
-                subtitle = "Giúp AI cá nhân hóa từ vựng & bài tập sát mục tiêu",
+                subtitle = if (isStaff) {
+                    "Thông tin hồ sơ cá nhân & trình độ chuyên môn"
+                } else {
+                    "Giúp AI cá nhân hóa từ vựng & bài tập sát mục tiêu"
+                },
                 icon = Icons.Rounded.Person,
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -399,7 +410,11 @@ fun ProfileScreen(
                     modifier = Modifier
                         .weight(1.45f)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { showDatePicker = true },
+                        .clickable {
+                            uiSoundManager?.play(UiSoundCue.TAP)
+                            uiSoundManager?.vibrate(UiHapticStyle.TAP)
+                            showDatePicker = true
+                        },
                     shape = RoundedCornerShape(14.dp),
                     color = AilangPalette.PearlCanvas,
                 ) {
@@ -461,110 +476,167 @@ fun ProfileScreen(
                 genderOptions.forEach { (code, label) ->
                     FilterChip(
                         selected = gender == code,
-                        onClick = { gender = code },
-                        label = { Text(label) },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AilangPalette.Cobalt,
-                            selectedLabelColor = Color.White,
-                        ),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text("Nghề nghiệp", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
-            Spacer(modifier = Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                occupationOptions.forEach { (code, label) ->
-                    FilterChip(
-                        selected = occupation == code,
-                        onClick = { occupation = code },
-                        label = { Text(label) },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AilangPalette.Cobalt,
-                            selectedLabelColor = Color.White,
-                        ),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Mục tiêu học tập (chọn 1 hoặc nhiều)",
-                style = MaterialTheme.typography.labelMedium,
-                color = AilangPalette.MutedSlate,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                goalOptions.forEach { (code, label) ->
-                    val isSelected = code in selectedGoals
-                    FilterChip(
-                        selected = isSelected,
                         onClick = {
-                            selectedGoals = if (isSelected) selectedGoals - code else selectedGoals + code
+                            gender = code
+                            uiSoundManager?.play(UiSoundCue.TAP)
+                            uiSoundManager?.vibrate(UiHapticStyle.TAP)
                         },
-                        leadingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                        label = { Text(label) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AilangPalette.Cobalt,
+                            selectedLabelColor = Color.White,
+                        ),
+                    )
+                }
+            }
+
+            if (isStaff) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = AilangPalette.SoftCobaltBg,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WorkspacePremium,
+                            contentDescription = "Trình độ cao nhất",
+                            tint = AilangPalette.Cobalt,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Trình độ cao nhất (CEFR)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AilangPalette.Cobalt,
+                            )
+                            val levelCode = user?.currentLevel?.ifBlank { "C2" } ?: "C2"
+                            val levelLabel = when (levelCode.uppercase()) {
+                                "C2" -> "Thành thạo"
+                                "C1" -> "Cao cấp"
+                                "B2" -> "Trung cao cấp"
+                                "B1" -> "Trung cấp"
+                                "A2" -> "Sơ trung cấp"
+                                "A1" -> "Sơ cấp"
+                                else -> "Chuyên môn"
                             }
-                        } else {
-                            null
-                        },
-                        label = { Text(label) },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AilangPalette.SkyBlue,
-                            selectedLabelColor = Color.White,
-                            selectedLeadingIconColor = Color.White,
-                        ),
-                    )
+                            Text(
+                                text = "$levelCode · $levelLabel",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = AilangPalette.SlateInk,
+                            )
+                        }
+                    }
                 }
-            }
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Nghề nghiệp", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    occupationOptions.forEach { (code, label) ->
+                        FilterChip(
+                            selected = occupation == code,
+                            onClick = {
+                                occupation = code
+                                uiSoundManager?.play(UiSoundCue.TAP)
+                                uiSoundManager?.vibrate(UiHapticStyle.TAP)
+                            },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.Cobalt,
+                                selectedLabelColor = Color.White,
+                            ),
+                        )
+                    }
+                }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Trình độ mục tiêu — CEFR (chọn 1 hoặc nhiều)",
-                style = MaterialTheme.typography.labelMedium,
-                color = AilangPalette.MutedSlate,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                targetLevelsOrder.forEach { lv ->
-                    val isSelected = lv in selectedTargetLevels
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            selectedTargetLevels = if (isSelected && selectedTargetLevels.size > 1) {
-                                selectedTargetLevels - lv
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Mục tiêu học tập (chọn 1 hoặc nhiều)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AilangPalette.MutedSlate,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    goalOptions.forEach { (code, label) ->
+                        val isSelected = code in selectedGoals
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedGoals = if (isSelected) selectedGoals - code else selectedGoals + code
+                                uiSoundManager?.play(UiSoundCue.TAP)
+                                uiSoundManager?.vibrate(UiHapticStyle.TAP)
+                            },
+                            leadingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             } else {
-                                selectedTargetLevels + lv
-                            }
-                        },
-                        leadingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        label = { Text(lv) },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AilangPalette.Mint,
-                            selectedLabelColor = Color.White,
-                            selectedLeadingIconColor = Color.White,
-                        ),
-                    )
+                                null
+                            },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.SkyBlue,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White,
+                            ),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Trình độ mục tiêu — CEFR (chọn 1 hoặc nhiều)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AilangPalette.MutedSlate,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    targetLevelsOrder.forEach { lv ->
+                        val isSelected = lv in selectedTargetLevels
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedTargetLevels = if (isSelected && selectedTargetLevels.size > 1) {
+                                    selectedTargetLevels - lv
+                                } else {
+                                    selectedTargetLevels + lv
+                                }
+                                uiSoundManager?.play(UiSoundCue.TAP)
+                                uiSoundManager?.vibrate(UiHapticStyle.TAP)
+                            },
+                            leadingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            label = { Text(lv) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AilangPalette.Mint,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White,
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -768,9 +840,14 @@ fun ProfileScreen(
                     )
                 }
                 TextButton(
-                    onClick = { soundManager?.play(UiSoundCue.SUCCESS, forcePlay = true) },
+                    enabled = uiPrefs.soundEffectsEnabled,
+                    onClick = { soundManager?.play(UiSoundCue.SUCCESS) },
                 ) {
-                    Text("Nghe thử", color = AilangPalette.Cobalt, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Nghe thử",
+                        color = if (uiPrefs.soundEffectsEnabled) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 Switch(
                     checked = uiPrefs.soundEffectsEnabled,
@@ -802,9 +879,14 @@ fun ProfileScreen(
                     )
                 }
                 TextButton(
-                    onClick = { soundManager?.vibrate(UiHapticStyle.SUCCESS, force = true) },
+                    enabled = uiPrefs.hapticsEnabled,
+                    onClick = { soundManager?.vibrate(UiHapticStyle.SUCCESS) },
                 ) {
-                    Text("Rung thử", color = AilangPalette.Cobalt, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Rung thử",
+                        color = if (uiPrefs.hapticsEnabled) AilangPalette.Cobalt else AilangPalette.MutedSlate,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 Switch(
                     checked = uiPrefs.hapticsEnabled,

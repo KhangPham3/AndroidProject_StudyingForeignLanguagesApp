@@ -12,6 +12,7 @@ import com.dnc.ailang.data.remote.ForgotPasswordRequestDto
 import com.dnc.ailang.data.remote.LoginRequestDto
 import com.dnc.ailang.data.remote.RegisterRequestDto
 import com.dnc.ailang.data.remote.ResetPasswordRequestDto
+import com.dnc.ailang.data.remote.VerifyOtpRequestDto
 import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.UserDto
 import com.dnc.ailang.data.remote.UserProfileUpdateDto
@@ -120,14 +121,41 @@ class AuthRepositoryImpl(
                 val detail = extractErrorDetail(resp.errorBody()?.string())
                 val msg = when {
                     detail.isNotBlank() -> detail
-                    resp.code() == 429 -> "Bạn vừa yêu cầu mã OTP. Vui lòng đợi 60 giây trước khi gửi lại."
+                    resp.code() == 404 -> "Email này chưa được đăng ký trong hệ thống."
+                    resp.code() == 403 -> "Tài khoản gắn với email này đã bị vô hiệu hóa."
+                    resp.code() == 429 -> "Bạn vừa yêu cầu mã OTP. Vui lòng đợi 30 giây trước khi gửi lại."
                     resp.code() == 422 -> "Địa chỉ email không hợp lệ."
                     else -> "Không thể gửi mã OTP (${resp.code()})."
                 }
                 error(msg)
             }
             resp.body()?.message?.takeIf { it.isNotBlank() }
-                ?: "Nếu email tồn tại trong hệ thống, mã OTP 6 số đã được gửi và có hiệu lực trong 5 phút."
+                ?: "Mã OTP 6 chữ số đã được gửi tới email của bạn (hiệu lực 5 phút)."
+        }
+    }
+
+    override suspend fun verifyResetOtp(email: String, otp: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = executeWithAutoDiscovery {
+                apiService.verifyResetOtp(
+                    VerifyOtpRequestDto(
+                        email = email.trim(),
+                        otp = otp.trim(),
+                    )
+                )
+            }
+            if (!resp.isSuccessful) {
+                val detail = extractErrorDetail(resp.errorBody()?.string())
+                val msg = when {
+                    detail.isNotBlank() -> detail
+                    resp.code() == 400 -> "Mã OTP không chính xác hoặc đã hết hạn."
+                    resp.code() == 422 -> "Mã OTP phải gồm đúng 6 chữ số."
+                    else -> "Không thể xác thực mã OTP (${resp.code()})."
+                }
+                error(msg)
+            }
+            resp.body()?.message?.takeIf { it.isNotBlank() }
+                ?: "Xác thực mã OTP thành công. Vui lòng nhập mật khẩu mới."
         }
     }
 

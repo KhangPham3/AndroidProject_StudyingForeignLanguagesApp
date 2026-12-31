@@ -29,9 +29,10 @@ data class AuthUiState(
     val serverUrl: String = "",
     val serverMessage: String? = null,
     val errorMessage: String? = null,
-    val showForgotDialog: Boolean = false,
+    val showForgotFlow: Boolean = false,
     val forgotStep: Int = 1,
     val forgotEmail: String = "",
+    val forgotOtp: String = "",
     val forgotLoading: Boolean = false,
     val forgotError: String? = null,
     val forgotMessage: String? = null,
@@ -112,9 +113,10 @@ class AuthViewModel(
         val prefill = initialEmail.trim().takeIf { it.contains("@") } ?: ""
         _uiState.update {
             it.copy(
-                showForgotDialog = true,
+                showForgotFlow = true,
                 forgotStep = 1,
                 forgotEmail = prefill,
+                forgotOtp = "",
                 forgotLoading = false,
                 forgotError = null,
                 forgotMessage = null,
@@ -125,7 +127,9 @@ class AuthViewModel(
     fun dismissForgotPasswordDialog() {
         _uiState.update {
             it.copy(
-                showForgotDialog = false,
+                showForgotFlow = false,
+                forgotStep = 1,
+                forgotOtp = "",
                 forgotLoading = false,
                 forgotError = null,
                 forgotMessage = null,
@@ -133,17 +137,31 @@ class AuthViewModel(
         }
     }
 
+    fun goBackForgotStep() {
+        val step = _uiState.value.forgotStep
+        when {
+            step >= 3 -> _uiState.update {
+                it.copy(forgotStep = 2, forgotError = null, forgotMessage = null)
+            }
+            step == 2 -> _uiState.update {
+                it.copy(forgotStep = 1, forgotOtp = "", forgotError = null, forgotMessage = null)
+            }
+            else -> dismissForgotPasswordDialog()
+        }
+    }
+
     fun backToForgotEmailStep() {
         _uiState.update {
             it.copy(
                 forgotStep = 1,
+                forgotOtp = "",
                 forgotError = null,
                 forgotMessage = null,
             )
         }
     }
 
-    fun requestPasswordResetOtp(email: String) {
+    fun requestPasswordResetOtp(email: String, isResend: Boolean = false) {
         val trimmed = email.trim()
         if (trimmed.isEmpty() || !trimmed.contains("@") || !trimmed.contains(".")) {
             _uiState.update {
@@ -156,18 +174,19 @@ class AuthViewModel(
                 it.copy(
                     forgotLoading = true,
                     forgotEmail = trimmed,
+                    forgotOtp = "",
                     forgotError = null,
                     forgotMessage = null,
                 )
             }
             val res = authRepository.forgotPassword(trimmed)
-            res.onSuccess { msg ->
-                startForgotCooldown(60)
+            res.onSuccess {
+                startForgotCooldown(30)
                 _uiState.update {
                     it.copy(
                         forgotLoading = false,
                         forgotStep = 2,
-                        forgotMessage = msg,
+                        forgotMessage = if (isResend) "Đã gửi lại mã OTP mới tới Gmail của bạn." else null,
                         forgotError = null,
                     )
                 }
@@ -184,15 +203,52 @@ class AuthViewModel(
 
     fun resendPasswordResetOtp() {
         if (_uiState.value.forgotCooldownSec > 0) return
-        requestPasswordResetOtp(_uiState.value.forgotEmail)
+        requestPasswordResetOtp(_uiState.value.forgotEmail, isResend = true)
     }
 
-    fun submitResetPassword(otp: String, newPassword: String, confirmPassword: String) {
+    fun verifyPasswordResetOtp(otp: String) {
         val email = _uiState.value.forgotEmail.trim()
         val cleanedOtp = otp.trim()
         if (!OTP_REGEX.matches(cleanedOtp)) {
             _uiState.update {
                 it.copy(forgotError = "Mã OTP phải gồm đúng 6 chữ số.", forgotMessage = null)
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(forgotLoading = true, forgotError = null, forgotMessage = null) }
+            val res = authRepository.verifyResetOtp(email, cleanedOtp)
+            res.onSuccess { msg ->
+                _uiState.update {
+                    it.copy(
+                        forgotLoading = false,
+                        forgotOtp = cleanedOtp,
+                        forgotStep = 3,
+                        forgotMessage = msg,
+                        forgotError = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        forgotLoading = false,
+                        forgotError = err.message ?: "Mã OTP không chính xác hoặc đã hết hạn.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun submitResetPassword(newPassword: String, confirmPassword: String) {
+        val email = _uiState.value.forgotEmail.trim()
+        val cleanedOtp = _uiState.value.forgotOtp.trim()
+        if (!OTP_REGEX.matches(cleanedOtp)) {
+            _uiState.update {
+                it.copy(
+                    forgotStep = 2,
+                    forgotError = "Vui lòng xác thực mã OTP 6 chữ số trước.",
+                    forgotMessage = null,
+                )
             }
             return
         }
@@ -223,8 +279,9 @@ class AuthViewModel(
                 _uiState.update {
                     it.copy(
                         forgotLoading = false,
-                        showForgotDialog = false,
+                        showForgotFlow = false,
                         forgotStep = 1,
+                        forgotOtp = "",
                         forgotCooldownSec = 0,
                         forgotError = null,
                         forgotMessage = null,

@@ -10,8 +10,10 @@ import com.dnc.ailang.data.remote.LearningItemUpdateDto
 import com.dnc.ailang.data.remote.PlacementAdjustRequestDto
 import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.SubmissionDto
+import com.dnc.ailang.data.remote.UserAdminCreateDto
 import com.dnc.ailang.data.remote.UserAdminUpdateDto
 import com.dnc.ailang.data.remote.UserDto
+import com.google.gson.JsonParser
 import com.dnc.ailang.domain.model.AgreementAnalytics
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.LearningItem
@@ -339,12 +341,52 @@ class AdminRepositoryImpl(
         }
     }
 
+    override suspend fun createUser(
+        username: String,
+        email: String,
+        password: String,
+        fullName: String,
+        role: UserRole,
+        currentLevel: String,
+        birthDate: String?,
+        gender: String?,
+        isActive: Boolean,
+    ): Result<User> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = callWithAutoDiscovery {
+                apiService.createAdminUser(
+                    UserAdminCreateDto(
+                        username = username.trim().lowercase(),
+                        email = email.trim().lowercase(),
+                        password = password,
+                        fullName = capitalizeEachWord(fullName),
+                        role = role.name,
+                        currentLevel = currentLevel.uppercase(),
+                        birthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() },
+                        gender = gender?.trim()?.takeIf { it.isNotEmpty() },
+                        isActive = isActive,
+                    ),
+                )
+            }
+            if (!resp.isSuccessful || resp.body() == null) {
+                val detail = extractErrorDetail(resp.errorBody()?.string())
+                error(detail.ifBlank { "Không thể tạo tài khoản (${resp.code()})" })
+            }
+            resp.body()!!.toDomain()
+        }
+    }
+
     override suspend fun updateUser(
         userId: String,
         role: UserRole?,
         isActive: Boolean?,
         currentLevel: String?,
         fullName: String?,
+        username: String?,
+        email: String?,
+        password: String?,
+        birthDate: String?,
+        gender: String?,
     ): Result<User> = withContext(Dispatchers.IO) {
         runCatching {
             val normalizedName = fullName?.trim()?.takeIf { it.isNotEmpty() }?.let { capitalizeEachWord(it) }
@@ -352,18 +394,38 @@ class AdminRepositoryImpl(
                 apiService.updateAdminUser(
                     userId = userId,
                     body = UserAdminUpdateDto(
+                        username = username?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+                        email = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+                        password = password?.takeIf { it.isNotEmpty() },
                         fullName = normalizedName,
                         role = role?.name,
                         isActive = isActive,
                         currentLevel = currentLevel,
+                        birthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() },
+                        gender = gender?.trim()?.takeIf { it.isNotEmpty() },
                     ),
                 )
             }
             if (!resp.isSuccessful || resp.body() == null) {
-                error("Không thể cập nhật tài khoản (${resp.code()})")
+                val detail = extractErrorDetail(resp.errorBody()?.string())
+                error(detail.ifBlank { "Không thể cập nhật tài khoản (${resp.code()})" })
             }
             resp.body()!!.toDomain()
         }
+    }
+
+    private fun extractErrorDetail(rawBody: String?): String {
+        if (rawBody.isNullOrBlank()) return ""
+        return runCatching {
+            val obj = JsonParser.parseString(rawBody).asJsonObject
+            val detail = obj.get("detail") ?: return@runCatching ""
+            when {
+                detail.isJsonPrimitive -> detail.asString
+                detail.isJsonArray && detail.asJsonArray.size() > 0 ->
+                    detail.asJsonArray[0].asJsonObject?.get("msg")?.asString.orEmpty()
+                else -> ""
+            }
+        }.getOrDefault("")
     }
 
     override suspend fun getPlacementResults(): Result<List<PlacementAdminRecord>> = withContext(Dispatchers.IO) {

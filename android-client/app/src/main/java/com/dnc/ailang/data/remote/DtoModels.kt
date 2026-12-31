@@ -75,6 +75,11 @@ data class ForgotPasswordRequestDto(
     val email: String,
 )
 
+data class VerifyOtpRequestDto(
+    val email: String,
+    val otp: String,
+)
+
 data class ResetPasswordRequestDto(
     val email: String,
     val otp: String,
@@ -233,11 +238,28 @@ data class LearningItemUpdateDto(
     @SerializedName("topic_tag") val topicTag: String? = null,
 )
 
+data class UserAdminCreateDto(
+    val username: String,
+    val email: String,
+    val password: String,
+    @SerializedName("full_name") val fullName: String,
+    val role: String,
+    @SerializedName("current_level") val currentLevel: String,
+    @SerializedName("birth_date") val birthDate: String? = null,
+    val gender: String? = null,
+    @SerializedName("is_active") val isActive: Boolean = true,
+)
+
 data class UserAdminUpdateDto(
+    val username: String? = null,
+    val email: String? = null,
+    val password: String? = null,
     @SerializedName("full_name") val fullName: String? = null,
     val role: String? = null,
     @SerializedName("is_active") val isActive: Boolean? = null,
     @SerializedName("current_level") val currentLevel: String? = null,
+    @SerializedName("birth_date") val birthDate: String? = null,
+    val gender: String? = null,
 )
 
 data class AssignmentUpdateDto(

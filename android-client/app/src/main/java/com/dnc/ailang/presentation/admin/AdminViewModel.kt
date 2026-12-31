@@ -272,16 +272,89 @@ class AdminViewModel(
         }
     }
 
+    fun createUser(
+        username: String,
+        email: String,
+        password: String,
+        fullName: String,
+        role: UserRole,
+        currentLevel: String,
+        birthDate: String? = null,
+        gender: String? = null,
+        isActive: Boolean = true,
+    ) {
+        val trimmedName = fullName.trim()
+        val trimmedUser = username.trim().lowercase()
+        val trimmedEmail = email.trim().lowercase()
+        if (trimmedName.length < 2) {
+            _uiState.update { it.copy(errorMessage = "Họ và tên phải có ít nhất 2 ký tự.") }
+            return
+        }
+        if (!Regex("^[A-Za-z0-9_.-]{3,32}$").matches(trimmedUser)) {
+            _uiState.update { it.copy(errorMessage = "Tên đăng nhập gồm 3–32 ký tự không dấu (chữ, số, _, ., -).") }
+            return
+        }
+        if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập email hợp lệ.") }
+            return
+        }
+        if (password.length < 6) {
+            _uiState.update { it.copy(errorMessage = "Mật khẩu phải có ít nhất 6 ký tự.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
+            val res = adminRepository.createUser(
+                username = trimmedUser,
+                email = trimmedEmail,
+                password = password,
+                fullName = trimmedName,
+                role = role,
+                currentLevel = currentLevel,
+                birthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() },
+                gender = gender?.trim()?.takeIf { it.isNotEmpty() },
+                isActive = isActive,
+            )
+            res.onSuccess { created ->
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        users = listOf(created) + state.users,
+                        statusMessage = "Đã tạo tài khoản @${created.username} (${created.role.name}).",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
+            }
+        }
+    }
+
     fun updateUser(
         userId: String,
         role: UserRole? = null,
         isActive: Boolean? = null,
         currentLevel: String? = null,
         fullName: String? = null,
+        username: String? = null,
+        email: String? = null,
+        password: String? = null,
+        birthDate: String? = null,
+        gender: String? = null,
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
-            val res = adminRepository.updateUser(userId, role, isActive, currentLevel, fullName)
+            val res = adminRepository.updateUser(
+                userId = userId,
+                role = role,
+                isActive = isActive,
+                currentLevel = currentLevel,
+                fullName = fullName,
+                username = username?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+                email = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+                password = password?.takeIf { it.isNotEmpty() },
+                birthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() },
+                gender = gender?.trim()?.takeIf { it.isNotEmpty() },
+            )
             res.onSuccess { updated ->
                 _uiState.update { state ->
                     state.copy(

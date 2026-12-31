@@ -29,6 +29,7 @@ interface AuthRepository {
         level: String,
     ): Result<User>
     suspend fun forgotPassword(email: String): Result<String>
+    suspend fun verifyResetOtp(email: String, otp: String): Result<String>
     suspend fun resetPassword(email: String, otp: String, newPassword: String): Result<String>
     suspend fun fetchProfile(): Result<User>
     suspend fun updateProfile(
@@ -118,12 +119,28 @@ interface AdminRepository {
     ): Result<LearningItem>
     suspend fun deleteLearningItem(itemId: String): Result<Unit>
     suspend fun getUsers(): Result<List<User>>
+    suspend fun createUser(
+        username: String,
+        email: String,
+        password: String,
+        fullName: String,
+        role: UserRole,
+        currentLevel: String,
+        birthDate: String? = null,
+        gender: String? = null,
+        isActive: Boolean = true,
+    ): Result<User>
     suspend fun updateUser(
         userId: String,
         role: UserRole? = null,
         isActive: Boolean? = null,
         currentLevel: String? = null,
         fullName: String? = null,
+        username: String? = null,
+        email: String? = null,
+        password: String? = null,
+        birthDate: String? = null,
+        gender: String? = null,
     ): Result<User>
     suspend fun getPlacementResults(): Result<List<PlacementAdminRecord>>
     suspend fun adjustPlacementResult(

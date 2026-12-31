@@ -28,9 +28,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -41,9 +43,12 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +85,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dnc.ailang.data.audio.UiHapticStyle
@@ -136,11 +143,14 @@ fun AdminDashboardScreen(
                 ),
                 title = {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         AppBrandBadge(size = 34.dp, cornerRadius = 10.dp)
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isAdmin) "Quản trị Hệ thống" else "Cổng Giảng viên",
                                 style = MaterialTheme.typography.titleMedium,
@@ -149,6 +159,7 @@ fun AdminDashboardScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -165,6 +176,7 @@ fun AdminDashboardScreen(
                                         color = AilangPalette.MutedSlate,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                 }
                             }
@@ -173,7 +185,10 @@ fun AdminDashboardScreen(
                 },
                 actions = {
                     ThemeQuickToggleButton(modifier = Modifier.padding(end = 2.dp))
-                    IconButton(onClick = viewModel::refreshAll) {
+                    IconButton(
+                        onClick = viewModel::refreshAll,
+                        modifier = Modifier.size(38.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Làm mới",
@@ -181,7 +196,10 @@ fun AdminDashboardScreen(
                         )
                     }
                     if (onOpenProfile != null) {
-                        IconButton(onClick = onOpenProfile) {
+                        IconButton(
+                            onClick = onOpenProfile,
+                            modifier = Modifier.size(38.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = "Hồ sơ",
@@ -189,7 +207,10 @@ fun AdminDashboardScreen(
                             )
                         }
                     }
-                    IconButton(onClick = onLogout) {
+                    IconButton(
+                        onClick = onLogout,
+                        modifier = Modifier.size(38.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Logout,
                             contentDescription = "Đăng xuất",
@@ -334,6 +355,7 @@ fun AdminDashboardScreen(
                         3 -> if (isAdmin) {
                             UsersTab(
                                 users = uiState.users,
+                                onCreateUser = viewModel::createUser,
                                 onUpdateUser = viewModel::updateUser,
                             )
                         }
@@ -1223,57 +1245,79 @@ private fun ContentTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UsersTab(
     users: List<User>,
-    onUpdateUser: (userId: String, role: UserRole?, isActive: Boolean?, currentLevel: String?, fullName: String?) -> Unit,
+    onCreateUser: (
+        username: String,
+        email: String,
+        password: String,
+        fullName: String,
+        role: UserRole,
+        currentLevel: String,
+        birthDate: String?,
+        gender: String?,
+        isActive: Boolean,
+    ) -> Unit,
+    onUpdateUser: (
+        userId: String,
+        role: UserRole?,
+        isActive: Boolean?,
+        currentLevel: String?,
+        fullName: String?,
+        username: String?,
+        email: String?,
+        password: String?,
+        birthDate: String?,
+        gender: String?,
+    ) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var roleFilter by remember { mutableStateOf<UserRole?>(null) }
+    var showCreateDialog by remember { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<User?>(null) }
-    var editedName by remember { mutableStateOf("") }
-    val filtered = remember(users, query) {
+
+    val filtered = remember(users, query, roleFilter) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) users else users.filter {
-            it.fullName.lowercase().contains(q) ||
-                it.email.lowercase().contains(q) ||
-                it.username.lowercase().contains(q)
+        users.filter { u ->
+            (roleFilter == null || u.role == roleFilter) && (
+                q.isEmpty() ||
+                    u.fullName.lowercase().contains(q) ||
+                    u.email.lowercase().contains(q) ||
+                    u.username.lowercase().contains(q)
+                )
         }
     }
 
+    if (showCreateDialog) {
+        CreateUserAdminDialog(
+            onDismiss = { showCreateDialog = false },
+            onCreate = { username, email, password, fullName, role, level, gender, active ->
+                onCreateUser(username, email, password, fullName, role, level, null, gender, active)
+                showCreateDialog = false
+            },
+        )
+    }
+
     editingUser?.let { target ->
-        AlertDialog(
-            onDismissRequest = { editingUser = null },
-            title = { Text("Đổi họ và tên") },
-            text = {
-                OutlinedTextField(
-                    value = editedName,
-                    onValueChange = { editedName = capitalizeWordStartsWhileTyping(it) },
-                    label = { Text("Họ và tên") },
-                    supportingText = { Text("Tự động viết hoa chữ cái đầu mỗi từ") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
+        EditUserAdminDialog(
+            user = target,
+            onDismiss = { editingUser = null },
+            onSave = { fullName, username, email, newPassword, role, level, birthDate, gender, active ->
+                onUpdateUser(
+                    target.userId,
+                    role,
+                    active,
+                    level,
+                    fullName,
+                    username,
+                    email,
+                    newPassword,
+                    birthDate,
+                    gender,
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = editedName.trim().length >= 2,
-                    onClick = {
-                        val formatted = capitalizeEachWord(editedName)
-                        if (formatted.length >= 2) {
-                            onUpdateUser(target.userId, null, null, null, formatted)
-                        }
-                        editingUser = null
-                    },
-                ) {
-                    Text("Lưu", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingUser = null }) {
-                    Text("Hủy")
-                }
+                editingUser = null
             },
         )
     }
@@ -1285,18 +1329,65 @@ private fun UsersTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                label = { Text("Tìm tên, @username hoặc email") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "${filtered.size} / ${users.size} tài khoản",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AilangPalette.MutedSlate,
+                    )
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = AilangPalette.Cobalt),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Thêm tài khoản", maxLines = 1, softWrap = false)
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    label = { Text("Tìm tên, @username hoặc email") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = roleFilter == null,
+                            onClick = { roleFilter = null },
+                            label = { Text("Tất cả") },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                    items(listOf(UserRole.ADMIN, UserRole.LECTURER, UserRole.LEARNER)) { r ->
+                        FilterChip(
+                            selected = roleFilter == r,
+                            onClick = { roleFilter = if (roleFilter == r) null else r },
+                            label = { Text(r.name) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+            }
         }
 
         items(filtered, key = { it.userId }) { user ->
+            val isStaff = user.role == UserRole.ADMIN || user.role == UserRole.LECTURER
             SoftCard(padding = 14.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1308,17 +1399,21 @@ private fun UsersTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(user.fullName, style = MaterialTheme.typography.titleSmall, color = AilangPalette.SlateInk)
+                            Text(
+                                text = user.fullName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AilangPalette.SlateInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
                             IconButton(
-                                onClick = {
-                                    editingUser = user
-                                    editedName = user.fullName
-                                },
-                                modifier = Modifier.size(28.dp),
+                                onClick = { editingUser = user },
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Sửa họ và tên",
+                                    contentDescription = "Sửa thông tin tài khoản",
                                     tint = AilangPalette.Cobalt,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -1329,57 +1424,371 @@ private fun UsersTab(
                             append(user.email)
                         }
                         Text(meta, style = MaterialTheme.typography.bodySmall, color = AilangPalette.MutedSlate)
-                        if (!user.occupation.isNullOrBlank() || user.targetLevel.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                user.occupation?.takeIf { it.isNotBlank() }?.let { occ ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            SoftPill(
+                                text = user.role.name,
+                                backgroundColor = when (user.role) {
+                                    UserRole.ADMIN -> AilangPalette.SoftCobaltBg
+                                    UserRole.LECTURER -> AilangPalette.SoftSkyBg
+                                    UserRole.LEARNER -> AilangPalette.SoftMist
+                                },
+                                textColor = when (user.role) {
+                                    UserRole.ADMIN -> AilangPalette.Cobalt
+                                    UserRole.LECTURER -> AilangPalette.SkyInk
+                                    UserRole.LEARNER -> AilangPalette.SlateInk
+                                },
+                            )
+                            if (isStaff) {
+                                SoftPill(
+                                    text = "Trình độ cao nhất: ${user.currentLevel}",
+                                    backgroundColor = AilangPalette.MintBg,
+                                    textColor = AilangPalette.MintInk,
+                                )
+                            } else {
+                                user.occupation?.takeIf { it.isNotBlank() && it != "OTHER" }?.let { occ ->
                                     SoftPill(occ, AilangPalette.SoftMist, AilangPalette.MutedSlate)
                                 }
-                                SoftPill("Mục tiêu ${user.targetLevel}", AilangPalette.MintBg, AilangPalette.MintInk)
+                                SoftPill(
+                                    text = "${user.currentLevel} → ${user.targetLevel}",
+                                    backgroundColor = AilangPalette.MintBg,
+                                    textColor = AilangPalette.MintInk,
+                                )
                             }
                         }
                     }
                     Switch(
                         checked = user.isActive,
                         onCheckedChange = { active ->
-                            onUpdateUser(user.userId, null, active, null, null)
+                            onUpdateUser(user.userId, null, active, null, null, null, null, null, null, null)
                         },
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateUserAdminDialog(
+    onDismiss: () -> Unit,
+    onCreate: (
+        username: String,
+        email: String,
+        password: String,
+        fullName: String,
+        role: UserRole,
+        level: String,
+        gender: String?,
+        isActive: Boolean,
+    ) -> Unit,
+) {
+    var fullName by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var role by remember { mutableStateOf(UserRole.LECTURER) }
+    var level by remember { mutableStateOf("C2") }
+    var gender by remember { mutableStateOf<String?>("MALE") }
+    var isActive by remember { mutableStateOf(true) }
+
+    val canSubmit = fullName.trim().length >= 2 &&
+        username.trim().length >= 3 &&
+        email.contains("@") &&
+        password.length >= 6
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Thêm tài khoản mới") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = capitalizeWordStartsWhileTyping(it) },
+                    label = { Text("Họ và tên *") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Tên đăng nhập *") },
+                    placeholder = { Text("VD: lecturer4") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email *") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Mật khẩu * (tối thiểu 6 ký tự)") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Vai trò", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(UserRole.ADMIN, UserRole.LECTURER, UserRole.LEARNER)) { r ->
+                        FilterChip(
+                            selected = role == r,
+                            onClick = {
+                                role = r
+                                level = if (r == UserRole.LEARNER) "A1" else "C2"
+                            },
+                            label = { Text(r.name) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+                Text("Trình độ cao nhất (CEFR)", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("A1", "A2", "B1", "B2", "C1", "C2")) { lv ->
+                        FilterChip(
+                            selected = level == lv,
+                            onClick = { level = lv },
+                            label = { Text(lv) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+                Text("Giới tính", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("MALE" to "Nam", "FEMALE" to "Nữ", "OTHER" to "Khác").forEach { (code, label) ->
+                        FilterChip(
+                            selected = gender == code,
+                            onClick = { gender = code },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Kích hoạt ngay", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit,
+                onClick = {
+                    onCreate(
+                        username.trim().lowercase(),
+                        email.trim().lowercase(),
+                        password,
+                        capitalizeEachWord(fullName),
+                        role,
+                        level,
+                        gender,
+                        isActive,
+                    )
+                },
+            ) {
+                Text("Tạo tài khoản", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Hủy") }
+        },
+    )
+}
+
+@Composable
+private fun EditUserAdminDialog(
+    user: User,
+    onDismiss: () -> Unit,
+    onSave: (
+        fullName: String,
+        username: String,
+        email: String,
+        newPassword: String?,
+        role: UserRole,
+        level: String,
+        birthDate: String?,
+        gender: String?,
+        isActive: Boolean,
+    ) -> Unit,
+) {
+    var fullName by remember(user.userId) { mutableStateOf(user.fullName) }
+    var username by remember(user.userId) { mutableStateOf(user.username) }
+    var email by remember(user.userId) { mutableStateOf(user.email) }
+    var newPassword by remember(user.userId) { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var role by remember(user.userId) { mutableStateOf(user.role) }
+    var level by remember(user.userId) { mutableStateOf(user.currentLevel.uppercase()) }
+    var birthDate by remember(user.userId) { mutableStateOf(user.birthDate.orEmpty()) }
+    var gender by remember(user.userId) { mutableStateOf(user.gender?.uppercase()) }
+    var isActive by remember(user.userId) { mutableStateOf(user.isActive) }
+
+    val canSave = fullName.trim().length >= 2 &&
+        username.trim().length >= 3 &&
+        email.contains("@") &&
+        (newPassword.isEmpty() || newPassword.length >= 6)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chỉnh sửa tài khoản") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = capitalizeWordStartsWhileTyping(it) },
+                    label = { Text("Họ và tên") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Tên đăng nhập") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it },
+                    label = { Text("Mật khẩu mới (bỏ trống nếu giữ nguyên)") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = birthDate,
+                    onValueChange = { birthDate = it },
+                    label = { Text("Ngày sinh (YYYY-MM-DD, tùy chọn)") },
+                    placeholder = { Text("VD: 1995-08-20") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Vai trò", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(UserRole.entries) { roleOpt ->
                         FilterChip(
-                            selected = user.role == roleOpt,
-                            onClick = {
-                                if (user.role != roleOpt) {
-                                    onUpdateUser(user.userId, roleOpt, null, null, null)
-                                }
-                            },
+                            selected = role == roleOpt,
+                            onClick = { role = roleOpt },
                             label = { Text(roleOpt.name) },
                             shape = RoundedCornerShape(999.dp),
                             border = null,
                         )
                     }
                 }
+                Text("Trình độ cao nhất (CEFR)", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(listOf("A1", "A2", "B1", "B2", "C1", "C2")) { lvOpt ->
                         FilterChip(
-                            selected = user.currentLevel.equals(lvOpt, ignoreCase = true),
-                            onClick = {
-                                if (!user.currentLevel.equals(lvOpt, ignoreCase = true)) {
-                                    onUpdateUser(user.userId, null, null, lvOpt, null)
-                                }
-                            },
+                            selected = level.equals(lvOpt, ignoreCase = true),
+                            onClick = { level = lvOpt },
                             label = { Text(lvOpt) },
                             shape = RoundedCornerShape(999.dp),
                             border = null,
                         )
                     }
                 }
+                Text("Giới tính", style = MaterialTheme.typography.labelMedium, color = AilangPalette.MutedSlate)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("MALE" to "Nam", "FEMALE" to "Nữ", "OTHER" to "Khác").forEach { (code, label) ->
+                        FilterChip(
+                            selected = gender == code,
+                            onClick = { gender = code },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(999.dp),
+                            border = null,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Trạng thái hoạt động", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                }
             }
-        }
-    }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    onSave(
+                        capitalizeEachWord(fullName),
+                        username.trim().lowercase(),
+                        email.trim().lowercase(),
+                        newPassword.takeIf { it.isNotEmpty() },
+                        role,
+                        level,
+                        birthDate.trim().takeIf { it.isNotEmpty() },
+                        gender,
+                        isActive,
+                    )
+                },
+            ) {
+                Text("Lưu", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Hủy") }
+        },
+    )
 }
 
 private fun parsePhonemesFromFeedback(aiFeedbackJson: String): List<PhonemeDiagnostic> {

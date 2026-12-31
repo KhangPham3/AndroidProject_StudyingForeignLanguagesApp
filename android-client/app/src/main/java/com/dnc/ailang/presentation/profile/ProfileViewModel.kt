@@ -73,7 +73,9 @@ class ProfileViewModel(
         targetLevels: List<String>,
         learningGoals: List<String>,
     ) {
-        val isAdmin = _uiState.value.user?.role == UserRole.ADMIN
+        val currentUser = _uiState.value.user
+        val isAdmin = currentUser?.role == UserRole.ADMIN
+        val isStaff = currentUser?.role == UserRole.ADMIN || currentUser?.role == UserRole.LECTURER
         val normalizedName = if (isAdmin) {
             val candidate = capitalizeEachWord(fullName.orEmpty())
             if (candidate.length < 2) {
@@ -84,7 +86,7 @@ class ProfileViewModel(
         } else {
             null
         }
-        if (targetLevels.isEmpty()) {
+        if (!isStaff && targetLevels.isEmpty()) {
             _uiState.update {
                 it.copy(errorMessage = "Vui lòng chọn ít nhất 1 trình độ mục tiêu.", statusMessage = null)
             }
@@ -102,25 +104,37 @@ class ProfileViewModel(
             }
         }
 
+        val effectiveOccupation = if (isStaff) currentUser?.occupation else occupation
+        val effectiveTargets = if (isStaff) {
+            currentUser?.targetLevels?.ifEmpty { listOf(currentUser.currentLevel.ifBlank { "C2" }) } ?: listOf("C2")
+        } else {
+            targetLevels
+        }
+        val effectiveGoals = if (isStaff) currentUser?.learningGoals.orEmpty() else learningGoals
+
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null, statusMessage = null) }
             val res = authRepository.updateProfile(
                 fullName = normalizedName,
                 birthDate = birthDateIso,
                 gender = gender,
-                occupation = occupation,
-                targetLevels = targetLevels,
-                learningGoals = learningGoals,
+                occupation = effectiveOccupation,
+                targetLevels = effectiveTargets,
+                learningGoals = effectiveGoals,
             )
             res.onSuccess { updated ->
                 onUserUpdated(updated)
-                val recRes = authRepository.fetchRecommendations()
+                val recRes = if (!isStaff) authRepository.fetchRecommendations() else null
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         user = updated,
-                        recommendations = recRes.getOrNull() ?: it.recommendations,
-                        statusMessage = "Đã lưu hồ sơ & cập nhật lộ trình AI gợi ý!",
+                        recommendations = recRes?.getOrNull() ?: it.recommendations,
+                        statusMessage = if (isStaff) {
+                            "Đã lưu thông tin hồ sơ!"
+                        } else {
+                            "Đã lưu hồ sơ & cập nhật lộ trình AI gợi ý!"
+                        },
                         errorMessage = null,
                     )
                 }
