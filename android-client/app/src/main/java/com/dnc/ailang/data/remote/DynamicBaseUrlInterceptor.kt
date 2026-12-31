@@ -1,6 +1,7 @@
 package com.dnc.ailang.data.remote
 
 import com.dnc.ailang.data.local.TokenStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -19,27 +20,42 @@ class DynamicBaseUrlInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
-        val firstReq = rewriteRequest(original, tokenStore.getServerBaseUrl())
-        return try {
-            val response = chain.proceed(firstReq)
-            if (response.code !in GATEWAY_ERROR_CODES) {
-                return response
+        val canRetryBody = original.body?.isOneShot() != true
+        var lastTargetUrl = tokenStore.getServerBaseUrl()
+        var lastResponse: Response? = null
+        var lastError: IOException? = null
+
+        val maxAttempts = if (canRetryBody) 1 + MAX_RECOVERY_RETRIES else 1
+        for (attempt in 0 until maxAttempts) {
+            if (attempt > 0) {
+                lastResponse?.close()
+                lastResponse = null
+                val recovered = runBlocking {
+                    if (attempt > 1) {
+                        delay(SECOND_RETRY_DELAY_MS)
+                    }
+                    serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+                }
+                lastTargetUrl = recovered ?: tokenStore.getServerBaseUrl()
             }
-            val recovered = runBlocking { serverAutoDiscoverer.discoverAndSave(forceRefresh = true) }
-            if (recovered != null) {
-                response.close()
-                chain.proceed(rewriteRequest(original, recovered))
-            } else {
-                response
-            }
-        } catch (ioe: IOException) {
-            val recovered = runBlocking { serverAutoDiscoverer.discoverAndSave(forceRefresh = true) }
-            if (recovered != null) {
-                chain.proceed(rewriteRequest(original, recovered))
-            } else {
-                throw ioe
+
+            try {
+                val resp = chain.proceed(rewriteRequest(original, lastTargetUrl))
+                if (resp.code !in GATEWAY_ERROR_CODES || attempt == maxAttempts - 1) {
+                    return resp
+                }
+                lastResponse = resp
+                lastError = null
+            } catch (ioe: IOException) {
+                lastError = ioe
+                if (attempt == maxAttempts - 1) {
+                    throw ioe
+                }
             }
         }
+
+        lastResponse?.let { return it }
+        throw (lastError ?: IOException("Không thể kết nối tới máy chủ."))
     }
 
     private fun rewriteRequest(original: Request, baseUrl: String): Request {
@@ -57,6 +73,8 @@ class DynamicBaseUrlInterceptor(
     }
 
     companion object {
+        private const val MAX_RECOVERY_RETRIES = 2
+        private const val SECOND_RETRY_DELAY_MS = 1200L
         private val GATEWAY_ERROR_CODES = setOf(502, 503, 504)
     }
 }

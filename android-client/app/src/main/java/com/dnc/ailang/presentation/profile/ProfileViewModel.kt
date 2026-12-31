@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dnc.ailang.domain.model.User
 import com.dnc.ailang.domain.model.UserRecommendations
+import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.repository.AuthRepository
+import com.dnc.ailang.presentation.components.capitalizeEachWord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,17 +66,23 @@ class ProfileViewModel(
     }
 
     fun saveProfile(
-        fullName: String,
+        fullName: String? = null,
         birthDateIso: String?,
         gender: String?,
         occupation: String?,
         targetLevels: List<String>,
         learningGoals: List<String>,
     ) {
-        val trimmedName = fullName.trim()
-        if (trimmedName.length < 2) {
-            _uiState.update { it.copy(errorMessage = "Họ và tên phải có ít nhất 2 ký tự.", statusMessage = null) }
-            return
+        val isAdmin = _uiState.value.user?.role == UserRole.ADMIN
+        val normalizedName = if (isAdmin) {
+            val candidate = capitalizeEachWord(fullName.orEmpty())
+            if (candidate.length < 2) {
+                _uiState.update { it.copy(errorMessage = "Họ và tên phải có ít nhất 2 ký tự.", statusMessage = null) }
+                return
+            }
+            candidate
+        } else {
+            null
         }
         if (targetLevels.isEmpty()) {
             _uiState.update {
@@ -97,7 +105,7 @@ class ProfileViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null, statusMessage = null) }
             val res = authRepository.updateProfile(
-                fullName = trimmedName,
+                fullName = normalizedName,
                 birthDate = birthDateIso,
                 gender = gender,
                 occupation = occupation,

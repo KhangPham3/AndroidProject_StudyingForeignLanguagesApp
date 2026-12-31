@@ -1,8 +1,13 @@
 package com.dnc.ailang.data.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import com.dnc.ailang.data.local.UiPreferencesStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,15 +29,36 @@ enum class UiSoundCue {
     MIC_STOP,
 }
 
+enum class UiHapticStyle {
+    TAP,
+    TOGGLE,
+    HEAVY,
+    SUCCESS,
+    ERROR,
+}
+
 /**
- * Procedural zero-asset UI audio cues synthesized as clean PCM 16-bit 44.1 kHz clips.
- * Runs off the main thread and fails silently on headless/audio-less environments.
+ * Procedural zero-asset UI audio cues synthesized as clean PCM 16-bit 44.1 kHz clips,
+ * routed via USAGE_MEDIA + MODE_STREAM for reliable playback across OEM Android builds,
+ * paired with real hardware vibrator feedback (independent of system touch-feedback toggles).
  */
 class UiSoundManager(
+    private val context: Context,
     private val preferencesStore: UiPreferencesStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clipCache = ConcurrentHashMap<UiSoundCue, ShortArray>()
+
+    private val vibrator: Vibrator? by lazy {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+    }
 
     fun isHapticsEnabled(): Boolean = preferencesStore.preferences.value.hapticsEnabled
 
@@ -43,21 +69,44 @@ class UiSoundManager(
         }
     }
 
+    fun vibrate(style: UiHapticStyle = UiHapticStyle.TAP, force: Boolean = false) {
+        if (!force && !preferencesStore.preferences.value.hapticsEnabled) return
+        runCatching {
+            val vib = vibrator ?: return@runCatching
+            if (!vib.hasVibrator()) return@runCatching
+            val effect = when (style) {
+                UiHapticStyle.TAP -> VibrationEffect.createOneShot(22L, 145)
+                UiHapticStyle.TOGGLE -> VibrationEffect.createOneShot(32L, 185)
+                UiHapticStyle.HEAVY -> VibrationEffect.createOneShot(55L, 240)
+                UiHapticStyle.SUCCESS -> VibrationEffect.createWaveform(
+                    longArrayOf(0, 28, 45, 42),
+                    intArrayOf(0, 175, 0, 240),
+                    -1,
+                )
+                UiHapticStyle.ERROR -> VibrationEffect.createWaveform(
+                    longArrayOf(0, 48, 48, 48),
+                    intArrayOf(0, 225, 0, 210),
+                    -1,
+                )
+            }
+            vib.vibrate(effect)
+        }
+    }
+
     private suspend fun playInternal(cue: UiSoundCue) {
         runCatching {
-            val samples = clipCache.getOrPut(cue) { synthesize(cue) }
-            val byteSize = samples.size * 2
+            val samples = clipCache.getOrPut(cue) { synthesizeWithTail(cue) }
             val minBuffer = AudioTrack.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(byteSize)
-            val bufferSize = maxOf(byteSize, minBuffer)
+            ).coerceAtLeast(SAMPLE_RATE / 10)
+            val bufferSize = maxOf(minBuffer * 2, 4096)
 
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
@@ -69,15 +118,24 @@ class UiSoundManager(
                         .build()
                 )
                 .setBufferSizeInBytes(bufferSize)
-                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
             try {
                 if (track.state != AudioTrack.STATE_INITIALIZED) return@runCatching
-                track.write(samples, 0, samples.size)
                 track.play()
-                val durationMs = ((samples.size * 1000L) / SAMPLE_RATE) + 45L
-                delay(durationMs)
+                var offset = 0
+                while (offset < samples.size) {
+                    val written = track.write(
+                        samples,
+                        offset,
+                        samples.size - offset,
+                        AudioTrack.WRITE_BLOCKING,
+                    )
+                    if (written <= 0) break
+                    offset += written
+                }
+                delay(60L)
             } finally {
                 runCatching { track.stop() }
                 runCatching { track.release() }
@@ -85,58 +143,66 @@ class UiSoundManager(
         }
     }
 
+    private fun synthesizeWithTail(cue: UiSoundCue): ShortArray {
+        val raw = synthesize(cue)
+        val tailSamples = (SAMPLE_RATE * 40) / 1000
+        return ShortArray(raw.size + tailSamples).also { out ->
+            raw.copyInto(out, 0)
+        }
+    }
+
     private fun synthesize(cue: UiSoundCue): ShortArray = when (cue) {
         UiSoundCue.TAP -> renderSweep(
-            durationMs = 45,
-            startHz = 660.0,
-            endHz = 520.0,
-            volume = 0.24,
-            decay = 58.0,
+            durationMs = 55,
+            startHz = 740.0,
+            endHz = 560.0,
+            volume = 0.58,
+            decay = 32.0,
         )
         UiSoundCue.TAB_SWITCH -> renderSweep(
-            durationMs = 55,
-            startHz = 520.0,
-            endHz = 680.0,
-            volume = 0.22,
-            decay = 48.0,
+            durationMs = 65,
+            startHz = 560.0,
+            endHz = 760.0,
+            volume = 0.56,
+            decay = 28.0,
         )
         UiSoundCue.TOGGLE -> renderSequence(
             notes = listOf(
-                ToneNote(freqHz = 587.33, durationMs = 30, volume = 0.22),
-                ToneNote(freqHz = 783.99, durationMs = 35, volume = 0.24),
-            ),
-            overlapMs = 6,
-        )
-        UiSoundCue.MIC_START -> renderSequence(
-            notes = listOf(
-                ToneNote(freqHz = 523.25, durationMs = 50, volume = 0.26),
-                ToneNote(freqHz = 783.99, durationMs = 65, volume = 0.28),
-            ),
-            overlapMs = 10,
-        )
-        UiSoundCue.MIC_STOP -> renderSequence(
-            notes = listOf(
-                ToneNote(freqHz = 659.25, durationMs = 45, volume = 0.24),
-                ToneNote(freqHz = 440.0, durationMs = 60, volume = 0.22),
+                ToneNote(freqHz = 587.33, durationMs = 45, volume = 0.58, decay = 20.0),
+                ToneNote(freqHz = 880.00, durationMs = 55, volume = 0.64, decay = 20.0),
             ),
             overlapMs = 8,
         )
+        UiSoundCue.MIC_START -> renderSequence(
+            notes = listOf(
+                ToneNote(freqHz = 523.25, durationMs = 65, volume = 0.65, decay = 16.0),
+                ToneNote(freqHz = 783.99, durationMs = 85, volume = 0.72, decay = 16.0),
+            ),
+            overlapMs = 12,
+        )
+        UiSoundCue.MIC_STOP -> renderSequence(
+            notes = listOf(
+                ToneNote(freqHz = 659.25, durationMs = 60, volume = 0.62, decay = 18.0),
+                ToneNote(freqHz = 440.00, durationMs = 80, volume = 0.65, decay = 18.0),
+            ),
+            overlapMs = 10,
+        )
         UiSoundCue.SUCCESS -> renderSequence(
             notes = listOf(
-                ToneNote(freqHz = 523.25, durationMs = 65, volume = 0.24),
-                ToneNote(freqHz = 659.25, durationMs = 65, volume = 0.25),
-                ToneNote(freqHz = 783.99, durationMs = 70, volume = 0.27),
-                ToneNote(freqHz = 1046.50, durationMs = 120, volume = 0.30, decay = 18.0),
+                ToneNote(freqHz = 523.25, durationMs = 75, volume = 0.62, decay = 18.0),
+                ToneNote(freqHz = 659.25, durationMs = 75, volume = 0.66, decay = 18.0),
+                ToneNote(freqHz = 783.99, durationMs = 85, volume = 0.70, decay = 16.0),
+                ToneNote(freqHz = 1046.50, durationMs = 150, volume = 0.75, decay = 14.0),
             ),
             overlapMs = 18,
         )
         UiSoundCue.ERROR -> renderSequence(
             notes = listOf(
-                ToneNote(freqHz = 311.13, durationMs = 75, volume = 0.25, harmonic = 0.22),
-                ToneNote(freqHz = 261.63, durationMs = 95, volume = 0.25, harmonic = 0.18),
+                ToneNote(freqHz = 311.13, durationMs = 95, volume = 0.65, decay = 14.0, harmonic = 0.22),
+                ToneNote(freqHz = 246.94, durationMs = 125, volume = 0.65, decay = 14.0, harmonic = 0.18),
             ),
-            overlapMs = 12,
-            gapMs = 18,
+            overlapMs = 10,
+            gapMs = 20,
         )
     }
 
@@ -206,7 +272,7 @@ class UiSoundManager(
         val freqHz: Double,
         val durationMs: Int,
         val volume: Double,
-        val decay: Double = 24.0,
+        val decay: Double = 20.0,
         val harmonic: Double = 0.16,
     )
 

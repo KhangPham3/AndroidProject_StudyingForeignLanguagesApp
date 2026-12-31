@@ -71,6 +71,20 @@ data class FcmTokenRequestDto(
     @SerializedName("fcm_token") val fcmToken: String,
 )
 
+data class ForgotPasswordRequestDto(
+    val email: String,
+)
+
+data class ResetPasswordRequestDto(
+    val email: String,
+    val otp: String,
+    @SerializedName("new_password") val newPassword: String,
+)
+
+data class MessageResponseDto(
+    val message: String = "",
+)
+
 data class LearningItemDto(
     @SerializedName("item_id") val itemId: String,
     @SerializedName("content_text") val contentText: String,
@@ -220,6 +234,7 @@ data class LearningItemUpdateDto(
 )
 
 data class UserAdminUpdateDto(
+    @SerializedName("full_name") val fullName: String? = null,
     val role: String? = null,
     @SerializedName("is_active") val isActive: Boolean? = null,
     @SerializedName("current_level") val currentLevel: String? = null,

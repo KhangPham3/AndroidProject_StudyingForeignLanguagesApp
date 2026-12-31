@@ -277,10 +277,11 @@ class AdminViewModel(
         role: UserRole? = null,
         isActive: Boolean? = null,
         currentLevel: String? = null,
+        fullName: String? = null,
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
-            val res = adminRepository.updateUser(userId, role, isActive, currentLevel)
+            val res = adminRepository.updateUser(userId, role, isActive, currentLevel, fullName)
             res.onSuccess { updated ->
                 _uiState.update { state ->
                     state.copy(

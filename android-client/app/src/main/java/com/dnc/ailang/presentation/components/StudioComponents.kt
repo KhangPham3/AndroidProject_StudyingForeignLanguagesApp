@@ -80,9 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -94,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.animateDpAsState
 import com.dnc.ailang.R
+import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.PhonemeColor
 import com.dnc.ailang.domain.model.PhonemeDiagnostic
@@ -111,7 +110,6 @@ fun ThemeQuickToggleButton(
     val isDark = AilangPalette.isDark
     val store = LocalUiPreferencesStore.current
     val soundManager = LocalUiSoundManager.current
-    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -131,9 +129,7 @@ fun ThemeQuickToggleButton(
             ) {
                 store?.toggleDarkLight(isDark)
                 soundManager?.play(UiSoundCue.TOGGLE)
-                if (soundManager?.isHapticsEnabled() == true) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
+                soundManager?.vibrate(UiHapticStyle.TOGGLE)
             },
         shape = CircleShape,
         color = AilangPalette.PureWhite,
@@ -167,7 +163,6 @@ fun SoftCard(
 ) {
     val isDark = AilangPalette.isDark
     val soundManager = LocalUiSoundManager.current
-    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -183,9 +178,7 @@ fun SoftCard(
             .clip(RoundedCornerShape(16.dp))
             .clickable(interactionSource = interaction, indication = null) {
                 soundManager?.play(UiSoundCue.TAP)
-                if (soundManager?.isHapticsEnabled() == true) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
+                soundManager?.vibrate(UiHapticStyle.TAP)
                 onClick()
             }
     } else {
@@ -247,7 +240,6 @@ fun BouncyPrimaryButton(
     gradientColors: List<Color> = listOf(AilangPalette.CobaltDeep, AilangPalette.Cobalt, AilangPalette.SkyBlue),
 ) {
     val soundManager = LocalUiSoundManager.current
-    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressOffset by animateDpAsState(
@@ -273,9 +265,7 @@ fun BouncyPrimaryButton(
                 indication = null,
             ) {
                 soundManager?.play(UiSoundCue.TAP)
-                if (soundManager?.isHapticsEnabled() == true) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
+                soundManager?.vibrate(UiHapticStyle.TAP)
                 onClick()
             },
     ) {
@@ -601,7 +591,6 @@ fun PulsingMicButton(
     modifier: Modifier = Modifier,
 ) {
     val soundManager = LocalUiSoundManager.current
-    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -694,9 +683,7 @@ fun PulsingMicButton(
                     indication = null,
                 ) {
                     soundManager?.play(if (isRecording) UiSoundCue.MIC_STOP else UiSoundCue.MIC_START)
-                    if (soundManager?.isHapticsEnabled() == true) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
+                    soundManager?.vibrate(UiHapticStyle.HEAVY)
                     onClick()
                 },
             contentAlignment = Alignment.TopCenter,
@@ -1026,7 +1013,6 @@ fun BouncyPillButton(
     enabled: Boolean = true,
 ) {
     val soundManager = LocalUiSoundManager.current
-    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -1038,9 +1024,7 @@ fun BouncyPillButton(
     TextButton(
         onClick = {
             soundManager?.play(UiSoundCue.TAP)
-            if (soundManager?.isHapticsEnabled() == true) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
+            soundManager?.vibrate(UiHapticStyle.TAP)
             onClick()
         },
         enabled = enabled,

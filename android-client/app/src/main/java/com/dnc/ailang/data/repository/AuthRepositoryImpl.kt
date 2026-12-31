@@ -8,8 +8,10 @@ import com.dnc.ailang.data.local.TokenStore
 import com.dnc.ailang.data.remote.ApiService
 import com.dnc.ailang.data.remote.AssignmentDto
 import com.dnc.ailang.data.remote.FcmTokenRequestDto
+import com.dnc.ailang.data.remote.ForgotPasswordRequestDto
 import com.dnc.ailang.data.remote.LoginRequestDto
 import com.dnc.ailang.data.remote.RegisterRequestDto
+import com.dnc.ailang.data.remote.ResetPasswordRequestDto
 import com.dnc.ailang.data.remote.ServerAutoDiscoverer
 import com.dnc.ailang.data.remote.UserDto
 import com.dnc.ailang.data.remote.UserProfileUpdateDto
@@ -19,6 +21,7 @@ import com.dnc.ailang.domain.model.User
 import com.dnc.ailang.domain.model.UserRecommendations
 import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.repository.AuthRepository
+import com.dnc.ailang.presentation.components.capitalizeEachWord
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,7 +87,7 @@ class AuthRepositoryImpl(
                         username = username.trim(),
                         email = email.trim(),
                         password = password,
-                        fullName = fullName.trim(),
+                        fullName = capitalizeEachWord(fullName),
                         currentLevel = level,
                     )
                 )
@@ -108,8 +111,72 @@ class AuthRepositoryImpl(
         }
     }
 
+    override suspend fun forgotPassword(email: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = executeWithAutoDiscovery {
+                apiService.forgotPassword(ForgotPasswordRequestDto(email = email.trim()))
+            }
+            if (!resp.isSuccessful) {
+                val detail = extractErrorDetail(resp.errorBody()?.string())
+                val msg = when {
+                    detail.isNotBlank() -> detail
+                    resp.code() == 429 -> "Bạn vừa yêu cầu mã OTP. Vui lòng đợi 60 giây trước khi gửi lại."
+                    resp.code() == 422 -> "Địa chỉ email không hợp lệ."
+                    else -> "Không thể gửi mã OTP (${resp.code()})."
+                }
+                error(msg)
+            }
+            resp.body()?.message?.takeIf { it.isNotBlank() }
+                ?: "Nếu email tồn tại trong hệ thống, mã OTP 6 số đã được gửi và có hiệu lực trong 5 phút."
+        }
+    }
+
+    override suspend fun resetPassword(
+        email: String,
+        otp: String,
+        newPassword: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resp = executeWithAutoDiscovery {
+                apiService.resetPassword(
+                    ResetPasswordRequestDto(
+                        email = email.trim(),
+                        otp = otp.trim(),
+                        newPassword = newPassword,
+                    )
+                )
+            }
+            if (!resp.isSuccessful) {
+                val detail = extractErrorDetail(resp.errorBody()?.string())
+                val msg = when {
+                    detail.isNotBlank() -> detail
+                    resp.code() == 400 -> "Mã OTP không chính xác hoặc đã hết hạn."
+                    resp.code() == 422 -> "Mã OTP phải gồm 6 chữ số và mật khẩu tối thiểu 6 ký tự."
+                    else -> "Không thể đặt lại mật khẩu (${resp.code()})."
+                }
+                error(msg)
+            }
+            resp.body()?.message?.takeIf { it.isNotBlank() }
+                ?: "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới."
+        }
+    }
+
+    private fun extractErrorDetail(rawBody: String?): String {
+        if (rawBody.isNullOrBlank()) return ""
+        return runCatching {
+            val root = gson.fromJson(rawBody, com.google.gson.JsonObject::class.java)
+            val detail = root?.get("detail") ?: return@runCatching ""
+            when {
+                detail.isJsonPrimitive -> detail.asString
+                detail.isJsonArray && detail.asJsonArray.size() > 0 ->
+                    detail.asJsonArray[0].asJsonObject?.get("msg")?.asString.orEmpty()
+                else -> ""
+            }
+        }.getOrDefault("")
+    }
+
     override suspend fun updateProfile(
-        fullName: String,
+        fullName: String?,
         birthDate: String?,
         gender: String?,
         occupation: String?,
@@ -120,10 +187,11 @@ class AuthRepositoryImpl(
             val cleanedTargets = targetLevels.map { it.trim().uppercase() }.filter { it.isNotBlank() }.distinct()
                 .ifEmpty { listOf("B2") }
             val cleanedGoals = learningGoals.map { it.trim().uppercase() }.filter { it.isNotBlank() }.distinct()
+            val normalizedName = fullName?.trim()?.takeIf { it.isNotEmpty() }?.let { capitalizeEachWord(it) }
             val resp = executeWithAutoDiscovery {
                 apiService.updateProfile(
                     UserProfileUpdateDto(
-                        fullName = fullName.trim(),
+                        fullName = normalizedName,
                         birthDate = birthDate?.takeIf { it.isNotBlank() },
                         gender = gender,
                         occupation = occupation,
@@ -135,10 +203,10 @@ class AuthRepositoryImpl(
                 )
             }
             if (!resp.isSuccessful || resp.body() == null) {
-                val msg = if (resp.code() == 401) {
-                    "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-                } else {
-                    "Không thể cập nhật hồ sơ (${resp.code()})."
+                val msg = when (resp.code()) {
+                    401 -> "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+                    403 -> "Chỉ quản trị viên (Admin) mới có thể thay đổi họ và tên."
+                    else -> "Không thể cập nhật hồ sơ (${resp.code()})."
                 }
                 error(msg)
             }

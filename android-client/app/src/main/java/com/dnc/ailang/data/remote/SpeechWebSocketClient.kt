@@ -9,6 +9,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,14 +33,14 @@ class SpeechWebSocketClient(
     }
 
     fun connect(itemId: String, jwtToken: String, listener: Listener) {
-        connectPath("/ws/v1/speech/assess/$itemId?token=$jwtToken", listener, allowRetry = true)
+        connectPath("/ws/v1/speech/assess/$itemId?token=$jwtToken", listener, remainingRetries = 2)
     }
 
     fun connectAssignment(assignmentId: String, jwtToken: String, listener: Listener) {
-        connectPath("/ws/v1/speech/assess-assignment/$assignmentId?token=$jwtToken", listener, allowRetry = true)
+        connectPath("/ws/v1/speech/assess-assignment/$assignmentId?token=$jwtToken", listener, remainingRetries = 2)
     }
 
-    private fun connectPath(relativePath: String, listener: Listener, allowRetry: Boolean) {
+    private fun connectPath(relativePath: String, listener: Listener, remainingRetries: Int) {
         close()
         val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
         val request = Request.Builder()
@@ -108,30 +109,22 @@ class SpeechWebSocketClient(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!receivedFinal && !closedByClient && webSocket === this@SpeechWebSocketClient.webSocket) {
-                        if (allowRetry && !opened && !retried) {
+                        val code = response?.code
+                        if (remainingRetries > 0 && !opened && !retried) {
                             retried = true
                             CoroutineScope(Dispatchers.IO).launch {
+                                if (code in GATEWAY_ERROR_CODES) {
+                                    delay(GATEWAY_RETRY_DELAY_MS)
+                                }
                                 val recovered = serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
-                                if (recovered != null) {
-                                    connectPath(relativePath, listener, allowRetry = false)
+                                if (recovered != null || code in GATEWAY_ERROR_CODES) {
+                                    connectPath(relativePath, listener, remainingRetries = remainingRetries - 1)
                                 } else {
-                                    val code = response?.code
-                                    val msg = if (code in setOf(502, 503, 504)) {
-                                        "Máy chủ phát âm tạm gián đoạn ($code). Vui lòng thử lại."
-                                    } else {
-                                        t.message ?: "Không thể kết nối máy chủ phát âm"
-                                    }
-                                    listener.onError(msg)
+                                    listener.onError(formatFailureMessage(code, t))
                                 }
                             }
                         } else {
-                            val code = response?.code
-                            val msg = if (code in setOf(502, 503, 504)) {
-                                "Máy chủ phát âm tạm gián đoạn ($code). Vui lòng thử lại."
-                            } else {
-                                t.message ?: "Không thể kết nối máy chủ phát âm"
-                            }
-                            listener.onError(msg)
+                            listener.onError(formatFailureMessage(code, t))
                         }
                     }
                 }
@@ -145,6 +138,14 @@ class SpeechWebSocketClient(
         webSocket = currentWs
     }
 
+    private fun formatFailureMessage(code: Int?, t: Throwable): String {
+        return if (code in GATEWAY_ERROR_CODES) {
+            "Máy chủ phát âm tạm gián đoạn ($code). Vui lòng thử lại."
+        } else {
+            t.message ?: "Không thể kết nối máy chủ phát âm"
+        }
+    }
+
     fun sendPcmChunk(pcm960Bytes: ByteArray) {
         webSocket?.send(pcm960Bytes.toByteString())
     }
@@ -156,5 +157,10 @@ class SpeechWebSocketClient(
     fun close() {
         webSocket?.close(1000, "Client closed")
         webSocket = null
+    }
+
+    companion object {
+        private val GATEWAY_ERROR_CODES = setOf(502, 503, 504)
+        private const val GATEWAY_RETRY_DELAY_MS = 1000L
     }
 }

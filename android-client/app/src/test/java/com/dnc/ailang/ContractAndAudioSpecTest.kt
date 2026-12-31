@@ -5,6 +5,8 @@ import com.dnc.ailang.domain.model.PhonemeColor
 import com.dnc.ailang.domain.model.ReviewRating
 import com.dnc.ailang.domain.model.SkillType
 import com.dnc.ailang.domain.model.SubmissionStatus
+import com.dnc.ailang.presentation.components.capitalizeEachWord
+import com.dnc.ailang.presentation.components.capitalizeWordStartsWhileTyping
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -23,5 +25,13 @@ class ContractAndAudioSpecTest {
         assertEquals(listOf("SPEAKING", "LISTENING", "READING", "WRITING"), SkillType.entries.map { it.name })
         assertEquals(listOf("SUBMITTED", "AI_PROCESSED", "ADMIN_APPROVED"), SubmissionStatus.entries.map { it.name })
         assertEquals(listOf("GREEN", "YELLOW", "RED"), PhonemeColor.entries.map { it.name })
+    }
+
+    @Test
+    fun nameFormatting_capitalizesEachWordAndPreservesVietnameseTyping() {
+        assertEquals("Phạm Trí Khang", capitalizeEachWord("phạm trí khang"))
+        assertEquals("Nguyễn Đức Anh", capitalizeEachWord("  NGUYỄN   đức  ANH "))
+        assertEquals("Phạm ", capitalizeWordStartsWhileTyping("phạm "))
+        assertEquals("Nguyễn Văn A", capitalizeWordStartsWhileTyping("nguyễn văn a"))
     }
 }

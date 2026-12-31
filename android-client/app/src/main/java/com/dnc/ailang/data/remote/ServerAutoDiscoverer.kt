@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,15 +26,15 @@ class ServerAutoDiscoverer(
     private val tokenStore: TokenStore,
 ) {
     private val lanProbeClient = OkHttpClient.Builder()
-        .connectTimeout(450, TimeUnit.MILLISECONDS)
-        .readTimeout(900, TimeUnit.MILLISECONDS)
-        .writeTimeout(900, TimeUnit.MILLISECONDS)
+        .connectTimeout(900, TimeUnit.MILLISECONDS)
+        .readTimeout(1800, TimeUnit.MILLISECONDS)
+        .writeTimeout(1500, TimeUnit.MILLISECONDS)
         .build()
 
     private val publicProbeClient = OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(3500, TimeUnit.MILLISECONDS)
-        .writeTimeout(2500, TimeUnit.MILLISECONDS)
+        .connectTimeout(4500, TimeUnit.MILLISECONDS)
+        .readTimeout(6500, TimeUnit.MILLISECONDS)
+        .writeTimeout(4000, TimeUnit.MILLISECONDS)
         .build()
 
     private val mutex = Mutex()
@@ -66,25 +67,59 @@ class ServerAutoDiscoverer(
                 }
             }
 
-            if (!BuildConfig.DEBUG) {
-                return@withLock null
-            }
-
-            val prefixes = getActiveLanPrefixes()
-            for (prefix in prefixes) {
-                val hosts = (1..254).map { "http://$prefix$it:8000/" }
-                for (batch in hosts.chunked(64)) {
-                    val found = coroutineScope {
-                        batch.map { url ->
+            // Safe same-subnet DHCP-drift check (e.g. 192.168.1.15 -> 192.168.1.14) for Debug & Release
+            val activePrefixes = getActiveLanPrefixes()
+            val compiledLanHost = tokenStore.lanBaseUrl().toHttpUrlOrNull()?.host
+            if (!tokenStore.isEmulator() && compiledLanHost != null && IPV4_REGEX.matches(compiledLanHost)) {
+                val lanPrefix = compiledLanHost.substringBeforeLast('.') + "."
+                val compiledOctet = compiledLanHost.substringAfterLast('.').toIntOrNull()
+                if (compiledOctet != null && lanPrefix in activePrefixes) {
+                    val alreadyProbed = fastCandidates.toSet()
+                    val lo = (compiledOctet - DHCP_WINDOW_RADIUS).coerceAtLeast(1)
+                    val hi = (compiledOctet + DHCP_WINDOW_RADIUS).coerceAtMost(254)
+                    val neighbors = (lo..hi)
+                        .map { "http://$lanPrefix$it:8000/" }
+                        .filter { it !in alreadyProbed }
+                    val foundNeighbor = coroutineScope {
+                        neighbors.map { url ->
                             async(Dispatchers.IO) {
                                 if (isBackendHealthy(url)) url else null
                             }
                         }.awaitAll().firstOrNull { it != null }
                     }
-                    if (found != null) {
-                        tokenStore.saveServerBaseUrl(found)
-                        return@withLock found
+                    if (foundNeighbor != null) {
+                        tokenStore.saveServerBaseUrl(foundNeighbor)
+                        return@withLock foundNeighbor
                     }
+                }
+            }
+
+            if (BuildConfig.DEBUG) {
+                for (prefix in activePrefixes) {
+                    val hosts = (1..254).map { "http://$prefix$it:8000/" }
+                    for (batch in hosts.chunked(64)) {
+                        val found = coroutineScope {
+                            batch.map { url ->
+                                async(Dispatchers.IO) {
+                                    if (isBackendHealthy(url)) url else null
+                                }
+                            }.awaitAll().firstOrNull { it != null }
+                        }
+                        if (found != null) {
+                            tokenStore.saveServerBaseUrl(found)
+                            return@withLock found
+                        }
+                    }
+                }
+            }
+
+            // One delayed retry against public HTTPS tunnel to ride out brief loca.lt reconnect blips
+            val publicUrl = tokenStore.publicBaseUrl().trim()
+            if (forceRefresh && publicUrl.isNotBlank()) {
+                delay(PUBLIC_REPROBE_DELAY_MS)
+                if (isBackendHealthy(publicUrl)) {
+                    tokenStore.saveServerBaseUrl(publicUrl)
+                    return@withLock publicUrl
                 }
             }
             null
@@ -138,5 +173,11 @@ class ServerAutoDiscoverer(
             }
         }
         return prefixes.toList()
+    }
+
+    companion object {
+        private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        private const val DHCP_WINDOW_RADIUS = 12
+        private const val PUBLIC_REPROBE_DELAY_MS = 1000L
     }
 }

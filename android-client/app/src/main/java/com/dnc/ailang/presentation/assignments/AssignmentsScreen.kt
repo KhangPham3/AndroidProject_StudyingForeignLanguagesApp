@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.DifficultyTier
@@ -129,8 +130,14 @@ fun AssignmentsScreen(
     LaunchedEffect(uiState.speakingResult) {
         val result = uiState.speakingResult ?: return@LaunchedEffect
         when {
-            result.scores.overall >= 70.0 -> soundManager?.play(UiSoundCue.SUCCESS)
-            result.scores.overall <= 20.0 -> soundManager?.play(UiSoundCue.ERROR)
+            result.scores.overall >= 70.0 -> {
+                soundManager?.play(UiSoundCue.SUCCESS)
+                soundManager?.vibrate(UiHapticStyle.SUCCESS)
+            }
+            result.scores.overall <= 20.0 -> {
+                soundManager?.play(UiSoundCue.ERROR)
+                soundManager?.vibrate(UiHapticStyle.ERROR)
+            }
         }
     }
     AssignmentsContent(

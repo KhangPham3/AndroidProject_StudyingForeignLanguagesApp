@@ -16,6 +16,12 @@ interface ApiService {
     @POST("api/v1/auth/login")
     suspend fun login(@Body body: LoginRequestDto): Response<TokenResponseDto>
 
+    @POST("api/v1/auth/forgot-password")
+    suspend fun forgotPassword(@Body body: ForgotPasswordRequestDto): Response<MessageResponseDto>
+
+    @POST("api/v1/auth/reset-password")
+    suspend fun resetPassword(@Body body: ResetPasswordRequestDto): Response<MessageResponseDto>
+
     @GET("api/v1/auth/me")
     suspend fun getMe(): Response<UserDto>
 

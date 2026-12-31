@@ -85,7 +85,7 @@ class AilangApplication : Application() {
         }
         okHttpClient = OkHttpClient.Builder()
             .addInterceptor(DynamicBaseUrlInterceptor(tokenStore, serverAutoDiscoverer))
-            .addInterceptor(AuthInterceptor(tokenStore))
+            .addInterceptor(AuthInterceptor(tokenStore, serverAutoDiscoverer))
             .addInterceptor(logging)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -102,7 +102,7 @@ class AilangApplication : Application() {
 
         speechWebSocketClient = SpeechWebSocketClient(okHttpClient, tokenStore, serverAutoDiscoverer)
         uiPreferencesStore = UiPreferencesStore(this)
-        uiSoundManager = UiSoundManager(uiPreferencesStore)
+        uiSoundManager = UiSoundManager(this, uiPreferencesStore)
         ttsManager = AmericanTtsManager(this)
         ttsManager.setBaseSpeechRate(uiPreferencesStore.preferences.value.ttsSpeechRate)
         pcmAudioPlayer = PcmAudioPlayer(this)
@@ -120,11 +120,9 @@ class AilangApplication : Application() {
         adminRepository = AdminRepositoryImpl(apiService, serverAutoDiscoverer)
         placementRepository = PlacementRepositoryImpl(apiService, serverAutoDiscoverer)
 
-        // Warm-discover reachable backend on emulator host or Wi-Fi LAN silently in background (debug only)
-        if (BuildConfig.DEBUG) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                serverAutoDiscoverer.discoverAndSave()
-            }
+        // Warm-discover reachable backend in background (full 254-IP scan remains debug-only inside ServerAutoDiscoverer)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            serverAutoDiscoverer.discoverAndSave(forceRefresh = false)
         }
     }
 }

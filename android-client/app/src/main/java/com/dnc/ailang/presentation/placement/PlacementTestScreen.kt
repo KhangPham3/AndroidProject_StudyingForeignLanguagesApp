@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.PlacementQuestion
@@ -91,6 +92,7 @@ fun PlacementTestScreen(
     LaunchedEffect(uiState.isSubmitting, uiState.latestResult?.submissionId) {
         if (wasSubmitting && !uiState.isSubmitting && uiState.latestResult != null && uiState.errorMessage.isNullOrBlank()) {
             soundManager?.play(UiSoundCue.SUCCESS)
+            soundManager?.vibrate(UiHapticStyle.SUCCESS)
         }
         wasSubmitting = uiState.isSubmitting
     }

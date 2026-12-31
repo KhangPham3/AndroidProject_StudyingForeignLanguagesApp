@@ -54,15 +54,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dnc.ailang.AilangApplication
 import com.dnc.ailang.data.audio.AudioRecorderManager
+import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.data.remote.SpeechWebSocketClient
 import com.dnc.ailang.domain.model.UserRole
@@ -389,13 +388,10 @@ fun MainNavHost(
                                 tonalElevation = 0.dp,
                             ) {
                                 val soundManager = LocalUiSoundManager.current
-                                val haptics = LocalHapticFeedback.current
                                 fun selectTab(idx: Int, onSelected: () -> Unit = {}) {
                                     if (selectedTab != idx) {
                                         soundManager?.play(UiSoundCue.TAB_SWITCH)
-                                        if (soundManager?.isHapticsEnabled() == true) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
+                                        soundManager?.vibrate(UiHapticStyle.TAP)
                                         selectedTab = idx
                                         onSelected()
                                     }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
@@ -63,12 +65,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.dnc.ailang.AilangApplication
+import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.data.local.AccentPreset
 import com.dnc.ailang.data.local.ThemeMode
@@ -77,6 +79,8 @@ import com.dnc.ailang.presentation.components.BouncyPrimaryButton
 import com.dnc.ailang.presentation.components.SectionHeader
 import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
+import com.dnc.ailang.presentation.components.capitalizeEachWord
+import com.dnc.ailang.presentation.components.capitalizeWordStartsWhileTyping
 import com.dnc.ailang.presentation.theme.AilangPalette
 import com.dnc.ailang.presentation.theme.EditorialSerif
 import com.dnc.ailang.presentation.theme.LocalUiPreferences
@@ -349,10 +353,37 @@ fun ProfileScreen(
             HorizontalDivider(color = AilangPalette.DividerLine)
             Spacer(modifier = Modifier.height(12.dp))
 
+            val isAdmin = uiState.user?.role == UserRole.ADMIN
             OutlinedTextField(
                 value = fullName,
-                onValueChange = { fullName = it },
+                onValueChange = { if (isAdmin) fullName = capitalizeWordStartsWhileTyping(it) },
                 label = { Text("Họ và tên") },
+                readOnly = !isAdmin,
+                enabled = isAdmin,
+                trailingIcon = if (!isAdmin) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Chỉ Admin mới có thể đổi họ và tên",
+                            tint = AilangPalette.MutedSlate,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+                supportingText = if (!isAdmin) {
+                    {
+                        Text(
+                            text = "Chỉ quản trị viên (Admin) mới có thể thay đổi họ và tên",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AilangPalette.MutedSlate,
+                        )
+                    }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -559,10 +590,16 @@ fun ProfileScreen(
                 text = "Lưu hồ sơ",
                 isLoading = uiState.isSaving,
                 onClick = {
+                    val isAdmin = uiState.user?.role == UserRole.ADMIN
                     val orderedTargets = targetLevelsOrder.filter { it in selectedTargetLevels }
                     val orderedGoals = goalOptions.map { it.first }.filter { it in selectedGoals }
+                    val submittedName = if (isAdmin) {
+                        capitalizeEachWord(fullName).also { fullName = it }
+                    } else {
+                        null
+                    }
                     viewModel.saveProfile(
-                        fullName = fullName,
+                        fullName = submittedName,
                         birthDateIso = birthDateIso,
                         gender = gender,
                         occupation = occupation,
@@ -577,7 +614,6 @@ fun ProfileScreen(
         val uiPrefs = LocalUiPreferences.current
         val uiPrefsStore = LocalUiPreferencesStore.current
         val soundManager = LocalUiSoundManager.current
-        val haptics = LocalHapticFeedback.current
         val app = LocalContext.current.applicationContext as? AilangApplication
         val isDarkNow = AilangPalette.isDark
         val ttsRates = remember {
@@ -622,9 +658,7 @@ fun ProfileScreen(
                         onClick = {
                             uiPrefsStore?.setThemeMode(mode)
                             soundManager?.play(UiSoundCue.TOGGLE)
-                            if (uiPrefs.hapticsEnabled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
+                            soundManager?.vibrate(UiHapticStyle.TOGGLE)
                         },
                         leadingIcon = {
                             Icon(
@@ -672,9 +706,7 @@ fun ProfileScreen(
                             .clickable {
                                 uiPrefsStore?.setAccentPreset(preset)
                                 soundManager?.play(UiSoundCue.TAP)
-                                if (uiPrefs.hapticsEnabled) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
+                                soundManager?.vibrate(UiHapticStyle.TAP)
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
@@ -769,11 +801,16 @@ fun ProfileScreen(
                         color = AilangPalette.MutedSlate,
                     )
                 }
+                TextButton(
+                    onClick = { soundManager?.vibrate(UiHapticStyle.SUCCESS, force = true) },
+                ) {
+                    Text("Rung thử", color = AilangPalette.Cobalt, fontWeight = FontWeight.SemiBold)
+                }
                 Switch(
                     checked = uiPrefs.hapticsEnabled,
                     onCheckedChange = { enabled ->
                         uiPrefsStore?.setHapticsEnabled(enabled)
-                        if (enabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (enabled) soundManager?.vibrate(UiHapticStyle.HEAVY, force = true)
                     },
                 )
             }
@@ -800,6 +837,7 @@ fun ProfileScreen(
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
                             soundManager?.play(UiSoundCue.TAP)
+                            soundManager?.vibrate(UiHapticStyle.TAP)
                             app?.ttsManager?.speak("Welcome to English For Everyone!")
                         },
                 ) {
@@ -835,6 +873,7 @@ fun ProfileScreen(
                         onClick = {
                             uiPrefsStore?.setTtsSpeechRate(rate)
                             soundManager?.play(UiSoundCue.TAP)
+                            soundManager?.vibrate(UiHapticStyle.TAP)
                         },
                         label = { Text(label) },
                         shape = RoundedCornerShape(999.dp),

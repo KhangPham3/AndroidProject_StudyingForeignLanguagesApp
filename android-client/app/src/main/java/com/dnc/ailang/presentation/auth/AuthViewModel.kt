@@ -6,6 +6,8 @@ import com.dnc.ailang.domain.model.User
 import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.repository.AuthRepository
 import com.dnc.ailang.worker.AilangFirebaseMessagingService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +29,13 @@ data class AuthUiState(
     val serverUrl: String = "",
     val serverMessage: String? = null,
     val errorMessage: String? = null,
+    val showForgotDialog: Boolean = false,
+    val forgotStep: Int = 1,
+    val forgotEmail: String = "",
+    val forgotLoading: Boolean = false,
+    val forgotError: String? = null,
+    val forgotMessage: String? = null,
+    val forgotCooldownSec: Int = 0,
 )
 
 class AuthViewModel(
@@ -38,6 +47,7 @@ class AuthViewModel(
 
     @Volatile
     private var manualLogoutInProgress: Boolean = false
+    private var cooldownJob: Job? = null
 
     init {
         val cachedToken = authRepository.getCachedToken()
@@ -96,6 +106,153 @@ class AuthViewModel(
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, serverMessage = null) }
+    }
+
+    fun openForgotPasswordDialog(initialEmail: String = "") {
+        val prefill = initialEmail.trim().takeIf { it.contains("@") } ?: ""
+        _uiState.update {
+            it.copy(
+                showForgotDialog = true,
+                forgotStep = 1,
+                forgotEmail = prefill,
+                forgotLoading = false,
+                forgotError = null,
+                forgotMessage = null,
+            )
+        }
+    }
+
+    fun dismissForgotPasswordDialog() {
+        _uiState.update {
+            it.copy(
+                showForgotDialog = false,
+                forgotLoading = false,
+                forgotError = null,
+                forgotMessage = null,
+            )
+        }
+    }
+
+    fun backToForgotEmailStep() {
+        _uiState.update {
+            it.copy(
+                forgotStep = 1,
+                forgotError = null,
+                forgotMessage = null,
+            )
+        }
+    }
+
+    fun requestPasswordResetOtp(email: String) {
+        val trimmed = email.trim()
+        if (trimmed.isEmpty() || !trimmed.contains("@") || !trimmed.contains(".")) {
+            _uiState.update {
+                it.copy(forgotError = "Vui lòng nhập địa chỉ email hợp lệ.", forgotMessage = null)
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    forgotLoading = true,
+                    forgotEmail = trimmed,
+                    forgotError = null,
+                    forgotMessage = null,
+                )
+            }
+            val res = authRepository.forgotPassword(trimmed)
+            res.onSuccess { msg ->
+                startForgotCooldown(60)
+                _uiState.update {
+                    it.copy(
+                        forgotLoading = false,
+                        forgotStep = 2,
+                        forgotMessage = msg,
+                        forgotError = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        forgotLoading = false,
+                        forgotError = err.message ?: "Không thể kết nối máy chủ. Vui lòng thử lại.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun resendPasswordResetOtp() {
+        if (_uiState.value.forgotCooldownSec > 0) return
+        requestPasswordResetOtp(_uiState.value.forgotEmail)
+    }
+
+    fun submitResetPassword(otp: String, newPassword: String, confirmPassword: String) {
+        val email = _uiState.value.forgotEmail.trim()
+        val cleanedOtp = otp.trim()
+        if (!OTP_REGEX.matches(cleanedOtp)) {
+            _uiState.update {
+                it.copy(forgotError = "Mã OTP phải gồm đúng 6 chữ số.", forgotMessage = null)
+            }
+            return
+        }
+        if (newPassword.length < 6) {
+            _uiState.update {
+                it.copy(forgotError = "Mật khẩu mới phải có ít nhất 6 ký tự.", forgotMessage = null)
+            }
+            return
+        }
+        if (newPassword != confirmPassword) {
+            _uiState.update {
+                it.copy(forgotError = "Mật khẩu xác nhận không khớp.", forgotMessage = null)
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(forgotLoading = true, forgotError = null, forgotMessage = null) }
+            val res = authRepository.resetPassword(email, cleanedOtp, newPassword)
+            res.onSuccess { msg ->
+                cooldownJob?.cancel()
+                val saved = authRepository.loadRememberedCredentials()
+                val resetRemembered = if (saved.username.equals(email, ignoreCase = true)) {
+                    authRepository.clearRememberedCredentials()
+                    true
+                } else {
+                    false
+                }
+                _uiState.update {
+                    it.copy(
+                        forgotLoading = false,
+                        showForgotDialog = false,
+                        forgotStep = 1,
+                        forgotCooldownSec = 0,
+                        forgotError = null,
+                        forgotMessage = null,
+                        savedPassword = if (resetRemembered) "" else it.savedPassword,
+                        savedRememberMe = if (resetRemembered) false else it.savedRememberMe,
+                        errorMessage = null,
+                        serverMessage = msg,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        forgotLoading = false,
+                        forgotError = err.message ?: "Không thể đặt lại mật khẩu. Vui lòng thử lại.",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startForgotCooldown(seconds: Int) {
+        cooldownJob?.cancel()
+        cooldownJob = viewModelScope.launch {
+            for (remaining in seconds downTo 0) {
+                _uiState.update { it.copy(forgotCooldownSec = remaining) }
+                if (remaining > 0) delay(1000L)
+            }
+        }
     }
 
     fun syncProfileSnapshot(user: User) {
@@ -231,5 +388,6 @@ class AuthViewModel(
 
     companion object {
         private val USERNAME_REGEX = Regex("^[A-Za-z0-9_.-]{3,32}$")
+        private val OTP_REGEX = Regex("^\\d{6}$")
     }
 }

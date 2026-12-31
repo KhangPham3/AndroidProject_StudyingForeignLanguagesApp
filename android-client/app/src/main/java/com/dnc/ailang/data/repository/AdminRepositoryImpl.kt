@@ -23,6 +23,7 @@ import com.dnc.ailang.domain.model.SubmissionStatus
 import com.dnc.ailang.domain.model.User
 import com.dnc.ailang.domain.model.UserRole
 import com.dnc.ailang.domain.repository.AdminRepository
+import com.dnc.ailang.presentation.components.capitalizeEachWord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -343,12 +344,15 @@ class AdminRepositoryImpl(
         role: UserRole?,
         isActive: Boolean?,
         currentLevel: String?,
+        fullName: String?,
     ): Result<User> = withContext(Dispatchers.IO) {
         runCatching {
+            val normalizedName = fullName?.trim()?.takeIf { it.isNotEmpty() }?.let { capitalizeEachWord(it) }
             val resp = callWithAutoDiscovery {
                 apiService.updateAdminUser(
                     userId = userId,
                     body = UserAdminUpdateDto(
+                        fullName = normalizedName,
                         role = role?.name,
                         isActive = isActive,
                         currentLevel = currentLevel,

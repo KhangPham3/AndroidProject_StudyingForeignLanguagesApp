@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +63,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -75,12 +77,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dnc.ailang.data.audio.UiHapticStyle
 import com.dnc.ailang.data.audio.UiSoundCue
 import com.dnc.ailang.domain.model.Assignment
 import com.dnc.ailang.domain.model.DifficultyTier
@@ -97,6 +99,8 @@ import com.dnc.ailang.presentation.components.InteractivePhonemeRow
 import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
 import com.dnc.ailang.presentation.components.ThemeQuickToggleButton
+import com.dnc.ailang.presentation.components.capitalizeEachWord
+import com.dnc.ailang.presentation.components.capitalizeWordStartsWhileTyping
 import com.dnc.ailang.presentation.theme.AilangPalette
 import com.dnc.ailang.presentation.theme.IpaFontFamily
 import com.dnc.ailang.presentation.theme.LocalUiSoundManager
@@ -114,13 +118,10 @@ fun AdminDashboardScreen(
     var selectedTab by remember(uiState.isAdmin) { mutableIntStateOf(0) }
     val isAdmin = uiState.isAdmin
     val soundManager = LocalUiSoundManager.current
-    val haptics = LocalHapticFeedback.current
     fun selectStaffTab(idx: Int) {
         if (selectedTab != idx) {
             soundManager?.play(UiSoundCue.TAB_SWITCH)
-            if (soundManager?.isHapticsEnabled() == true) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
+            soundManager?.vibrate(UiHapticStyle.TAP)
             selectedTab = idx
         }
     }
@@ -1225,9 +1226,11 @@ private fun ContentTab(
 @Composable
 private fun UsersTab(
     users: List<User>,
-    onUpdateUser: (userId: String, role: UserRole?, isActive: Boolean?, currentLevel: String?) -> Unit,
+    onUpdateUser: (userId: String, role: UserRole?, isActive: Boolean?, currentLevel: String?, fullName: String?) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var editingUser by remember { mutableStateOf<User?>(null) }
+    var editedName by remember { mutableStateOf("") }
     val filtered = remember(users, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) users else users.filter {
@@ -1235,6 +1238,44 @@ private fun UsersTab(
                 it.email.lowercase().contains(q) ||
                 it.username.lowercase().contains(q)
         }
+    }
+
+    editingUser?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editingUser = null },
+            title = { Text("Đổi họ và tên") },
+            text = {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = capitalizeWordStartsWhileTyping(it) },
+                    label = { Text("Họ và tên") },
+                    supportingText = { Text("Tự động viết hoa chữ cái đầu mỗi từ") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedName.trim().length >= 2,
+                    onClick = {
+                        val formatted = capitalizeEachWord(editedName)
+                        if (formatted.length >= 2) {
+                            onUpdateUser(target.userId, null, null, null, formatted)
+                        }
+                        editingUser = null
+                    },
+                ) {
+                    Text("Lưu", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingUser = null }) {
+                    Text("Hủy")
+                }
+            },
+        )
     }
 
     LazyColumn(
@@ -1263,7 +1304,26 @@ private fun UsersTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(user.fullName, style = MaterialTheme.typography.titleSmall, color = AilangPalette.SlateInk)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(user.fullName, style = MaterialTheme.typography.titleSmall, color = AilangPalette.SlateInk)
+                            IconButton(
+                                onClick = {
+                                    editingUser = user
+                                    editedName = user.fullName
+                                },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Sửa họ và tên",
+                                    tint = AilangPalette.Cobalt,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                         val meta = buildString {
                             if (user.username.isNotBlank()) append("@${user.username} • ")
                             append(user.email)
@@ -1282,7 +1342,7 @@ private fun UsersTab(
                     Switch(
                         checked = user.isActive,
                         onCheckedChange = { active ->
-                            onUpdateUser(user.userId, null, active, null)
+                            onUpdateUser(user.userId, null, active, null, null)
                         },
                     )
                 }
@@ -1293,7 +1353,7 @@ private fun UsersTab(
                             selected = user.role == roleOpt,
                             onClick = {
                                 if (user.role != roleOpt) {
-                                    onUpdateUser(user.userId, roleOpt, null, null)
+                                    onUpdateUser(user.userId, roleOpt, null, null, null)
                                 }
                             },
                             label = { Text(roleOpt.name) },
@@ -1308,7 +1368,7 @@ private fun UsersTab(
                             selected = user.currentLevel.equals(lvOpt, ignoreCase = true),
                             onClick = {
                                 if (!user.currentLevel.equals(lvOpt, ignoreCase = true)) {
-                                    onUpdateUser(user.userId, null, null, lvOpt)
+                                    onUpdateUser(user.userId, null, null, lvOpt, null)
                                 }
                             },
                             label = { Text(lvOpt) },

@@ -15,12 +15,16 @@ import java.util.concurrent.TimeUnit
  * Attaches JWT Bearer tokens to outgoing requests and automatically recovers from 401
  * via silent re-login (when Keystore-remembered credentials exist) or redirects to Login.
  */
-class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
+class AuthInterceptor(
+    private val tokenStore: TokenStore,
+    private val serverAutoDiscoverer: ServerAutoDiscoverer,
+) : Interceptor {
 
     private val refreshLock = Any()
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val reloginClient = OkHttpClient.Builder()
+        .addInterceptor(DynamicBaseUrlInterceptor(tokenStore, serverAutoDiscoverer))
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
@@ -28,7 +32,10 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val path = original.url.encodedPath
-        val isAuthEndpoint = path.contains("/auth/login") || path.contains("/auth/register")
+        val isAuthEndpoint = path.contains("/auth/login") ||
+            path.contains("/auth/register") ||
+            path.contains("/auth/forgot-password") ||
+            path.contains("/auth/reset-password")
 
         val usedToken = tokenStore.getToken()
         val request = if (!usedToken.isNullOrBlank() && !isAuthEndpoint) {
