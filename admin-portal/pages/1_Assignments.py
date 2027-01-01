@@ -3,7 +3,7 @@ import json
 
 import streamlit as st
 
-from api_client import require_lecturer_session, safe_api_request
+from api_client import extract_api_error, require_lecturer_session, safe_api_request, safe_json
 from theme import apply_studio_theme, render_skill_badge
 
 st.set_page_config(page_title="Bài tập & Học liệu", layout="wide")
@@ -74,32 +74,37 @@ with tab_assign:
                 if st.form_submit_button("Lưu bài tập", type="primary"):
                     try:
                         ref_dict = json.loads(ref_json_str) if ref_json_str.strip() else {}
-                        validation_err = validate_reference_answers(skill_type, ref_dict)
-                        if validation_err:
-                            st.error(validation_err)
-                            st.stop()
-                        ref_dict["difficulty_level"] = assign_level
-                        if exercise_type.strip():
-                            ref_dict["exercise_type"] = exercise_type.strip()
-                        parsed_tags = [t.strip() for t in tags_csv.split(",") if t.strip()]
-                        if parsed_tags:
-                            ref_dict["tags"] = parsed_tags
-                        resp = safe_api_request(
-                            "POST",
-                            "/admin/assignments",
-                            json={
-                                "skill_type": skill_type,
-                                "title": title,
-                                "content_prompt": content_prompt,
-                                "media_url": media_url or None,
-                                "reference_answers": ref_dict,
-                            },
-                        )
-                        if resp and resp.status_code == 201:
-                            st.success("Đã tạo bài tập.")
-                            st.rerun()
-                        elif resp is not None:
-                            st.error(f"Lỗi ({resp.status_code}): {resp.text}")
+                        if not isinstance(ref_dict, dict):
+                            st.error("Đáp án / Rubric phải là một đối tượng JSON ({...}).")
+                        elif not title.strip() or not content_prompt.strip():
+                            st.error("Tiêu đề và đề bài không được để trống.")
+                        else:
+                            validation_err = validate_reference_answers(skill_type, ref_dict)
+                            if validation_err:
+                                st.error(validation_err)
+                            else:
+                                ref_dict["difficulty_level"] = assign_level
+                                if exercise_type.strip():
+                                    ref_dict["exercise_type"] = exercise_type.strip()
+                                parsed_tags = [t.strip() for t in tags_csv.split(",") if t.strip()]
+                                if parsed_tags:
+                                    ref_dict["tags"] = parsed_tags
+                                resp = safe_api_request(
+                                    "POST",
+                                    "/admin/assignments",
+                                    json={
+                                        "skill_type": skill_type,
+                                        "title": title.strip(),
+                                        "content_prompt": content_prompt.strip(),
+                                        "media_url": media_url.strip() or None,
+                                        "reference_answers": ref_dict,
+                                    },
+                                )
+                                if resp and resp.status_code == 201:
+                                    st.success("Đã tạo bài tập.")
+                                    st.rerun()
+                                elif resp is not None:
+                                    st.error(extract_api_error(resp, f"Lỗi tạo bài tập ({resp.status_code})"))
                     except json.JSONDecodeError:
                         st.error("JSON không hợp lệ.")
 
@@ -107,16 +112,19 @@ with tab_assign:
     list_resp = safe_api_request("GET", "/assignments", params=params)
 
     if list_resp and list_resp.status_code == 200:
-        assignments = list_resp.json()
+        assignments = safe_json(list_resp, [])
+        if not isinstance(assignments, list):
+            assignments = []
         st.caption(f"Hiển thị {len(assignments)} bài tập")
         for item in assignments:
             with st.container(border=True):
                 cols = st.columns([5.5, 1])
                 with cols[0]:
-                    ref_data = item.get("reference_answers") or {}
+                    ref_data = item.get("reference_answers") if isinstance(item.get("reference_answers"), dict) else {}
                     diff_lvl = str(ref_data.get("difficulty_level") or "B1")
                     ex_type = str(ref_data.get("exercise_type") or "").strip()
-                    item_tags = [str(t).strip() for t in (ref_data.get("tags") or []) if str(t).strip()]
+                    raw_tags = ref_data.get("tags")
+                    item_tags = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else []
                     ex_pill = (
                         f"<span class='soft-pill' style='background:#EEF3FA;color:#475569;margin-left:6px;'>{html.escape(ex_type)}</span>"
                         if ex_type
@@ -141,7 +149,7 @@ with tab_assign:
                             if del_resp and del_resp.status_code == 204:
                                 st.rerun()
                             elif del_resp is not None:
-                                st.error(del_resp.text)
+                                st.error(extract_api_error(del_resp, f"Lỗi xóa ({del_resp.status_code})"))
                         if st.button("Hủy", key=f"no_del_a_{item['assignment_id']}", use_container_width=True):
                             st.session_state.pop(confirm_key, None)
                             st.rerun()
@@ -177,39 +185,44 @@ with tab_assign:
                         if st.form_submit_button("Cập nhật", type="primary"):
                             try:
                                 ref_parsed = json.loads(e_ref) if e_ref.strip() else {}
-                                validation_err = validate_reference_answers(e_skill, ref_parsed)
-                                if validation_err:
-                                    st.error(validation_err)
-                                    st.stop()
-                                ref_parsed["difficulty_level"] = e_level
-                                if e_ex_type.strip():
-                                    ref_parsed["exercise_type"] = e_ex_type.strip()
+                                if not isinstance(ref_parsed, dict):
+                                    st.error("Đáp án / Rubric phải là một đối tượng JSON ({...}).")
+                                elif not e_title.strip() or not e_prompt.strip():
+                                    st.error("Tiêu đề và đề bài không được để trống.")
                                 else:
-                                    ref_parsed.pop("exercise_type", None)
-                                parsed_e_tags = [t.strip() for t in e_tags.split(",") if t.strip()]
-                                if parsed_e_tags:
-                                    ref_parsed["tags"] = parsed_e_tags
-                                else:
-                                    ref_parsed.pop("tags", None)
-                                upd = safe_api_request(
-                                    "PUT",
-                                    f"/admin/assignments/{item['assignment_id']}",
-                                    json={
-                                        "skill_type": e_skill,
-                                        "title": e_title,
-                                        "content_prompt": e_prompt,
-                                        "reference_answers": ref_parsed,
-                                    },
-                                )
-                                if upd and upd.status_code == 200:
-                                    st.success("Đã cập nhật.")
-                                    st.rerun()
-                                elif upd is not None:
-                                    st.error(upd.text)
+                                    validation_err = validate_reference_answers(e_skill, ref_parsed)
+                                    if validation_err:
+                                        st.error(validation_err)
+                                    else:
+                                        ref_parsed["difficulty_level"] = e_level
+                                        if e_ex_type.strip():
+                                            ref_parsed["exercise_type"] = e_ex_type.strip()
+                                        else:
+                                            ref_parsed.pop("exercise_type", None)
+                                        parsed_e_tags = [t.strip() for t in e_tags.split(",") if t.strip()]
+                                        if parsed_e_tags:
+                                            ref_parsed["tags"] = parsed_e_tags
+                                        else:
+                                            ref_parsed.pop("tags", None)
+                                        upd = safe_api_request(
+                                            "PUT",
+                                            f"/admin/assignments/{item['assignment_id']}",
+                                            json={
+                                                "skill_type": e_skill,
+                                                "title": e_title.strip(),
+                                                "content_prompt": e_prompt.strip(),
+                                                "reference_answers": ref_parsed,
+                                            },
+                                        )
+                                        if upd and upd.status_code == 200:
+                                            st.success("Đã cập nhật.")
+                                            st.rerun()
+                                        elif upd is not None:
+                                            st.error(extract_api_error(upd, f"Lỗi cập nhật ({upd.status_code})"))
                             except json.JSONDecodeError:
                                 st.error("JSON không hợp lệ.")
     elif list_resp is not None:
-        st.error(f"Không thể tải bài tập: {list_resp.text}")
+        st.error(extract_api_error(list_resp, "Không thể tải bài tập."))
 
 with tab_items:
     with st.expander("Thêm học liệu IPA mới", expanded=False):
@@ -227,26 +240,31 @@ with tab_items:
                 i_topic = st.text_input("Chủ đề", value="general")
             i_audio = st.text_input("Audio URL (tùy chọn)")
             if st.form_submit_button("Lưu học liệu", type="primary"):
-                resp = safe_api_request(
-                    "POST",
-                    "/admin/learning-items",
-                    json={
-                        "content_text": i_text,
-                        "ipa_transcription": i_ipa,
-                        "difficulty_level": i_level,
-                        "topic_tag": i_topic,
-                        "sample_audio_url": i_audio or None,
-                    },
-                )
-                if resp and resp.status_code == 201:
-                    st.success("Đã thêm học liệu.")
-                    st.rerun()
-                elif resp is not None:
-                    st.error(f"Lỗi ({resp.status_code}): {resp.text}")
+                if not i_text.strip() or not i_ipa.strip():
+                    st.error("Câu/từ tiếng Anh và phiên âm IPA không được để trống.")
+                else:
+                    resp = safe_api_request(
+                        "POST",
+                        "/admin/learning-items",
+                        json={
+                            "content_text": i_text.strip(),
+                            "ipa_transcription": i_ipa.strip(),
+                            "difficulty_level": i_level,
+                            "topic_tag": i_topic.strip() or "general",
+                            "sample_audio_url": i_audio.strip() or None,
+                        },
+                    )
+                    if resp and resp.status_code == 201:
+                        st.success("Đã thêm học liệu.")
+                        st.rerun()
+                    elif resp is not None:
+                        st.error(extract_api_error(resp, f"Lỗi thêm học liệu ({resp.status_code})"))
 
     items_resp = safe_api_request("GET", "/learning-items")
     if items_resp and items_resp.status_code == 200:
-        items = items_resp.json()
+        items = safe_json(items_resp, [])
+        if not isinstance(items, list):
+            items = []
         st.caption(f"Tổng số {len(items)} thẻ học liệu IPA")
         for li in items:
             with st.container(border=True):
@@ -268,7 +286,7 @@ with tab_items:
                             if d_resp and d_resp.status_code == 204:
                                 st.rerun()
                             elif d_resp is not None:
-                                st.error(d_resp.text)
+                                st.error(extract_api_error(d_resp, f"Lỗi xóa học liệu ({d_resp.status_code})"))
                         if st.button("Hủy", key=f"no_del_li_{li['item_id']}", use_container_width=True):
                             st.session_state.pop(li_confirm_key, None)
                             st.rerun()
@@ -293,21 +311,24 @@ with tab_items:
                             el_topic = st.text_input("Chủ đề", value=li["topic_tag"])
                         el_audio = st.text_input("Audio URL (tùy chọn)", value=li.get("sample_audio_url") or "")
                         if st.form_submit_button("Cập nhật học liệu", type="primary"):
-                            upd_li = safe_api_request(
-                                "PUT",
-                                f"/admin/learning-items/{li['item_id']}",
-                                json={
-                                    "content_text": el_text.strip(),
-                                    "ipa_transcription": el_ipa.strip(),
-                                    "difficulty_level": el_lvl,
-                                    "topic_tag": el_topic.strip() or "general",
-                                    "sample_audio_url": el_audio.strip() or None,
-                                },
-                            )
-                            if upd_li and upd_li.status_code == 200:
-                                st.success("Đã cập nhật học liệu.")
-                                st.rerun()
-                            elif upd_li is not None:
-                                st.error(upd_li.text)
+                            if not el_text.strip() or not el_ipa.strip():
+                                st.error("Câu/từ tiếng Anh và phiên âm IPA không được để trống.")
+                            else:
+                                upd_li = safe_api_request(
+                                    "PUT",
+                                    f"/admin/learning-items/{li['item_id']}",
+                                    json={
+                                        "content_text": el_text.strip(),
+                                        "ipa_transcription": el_ipa.strip(),
+                                        "difficulty_level": el_lvl,
+                                        "topic_tag": el_topic.strip() or "general",
+                                        "sample_audio_url": el_audio.strip() or None,
+                                    },
+                                )
+                                if upd_li and upd_li.status_code == 200:
+                                    st.success("Đã cập nhật học liệu.")
+                                    st.rerun()
+                                elif upd_li is not None:
+                                    st.error(extract_api_error(upd_li, f"Lỗi cập nhật học liệu ({upd_li.status_code})"))
     elif items_resp is not None:
-        st.error(f"Không thể tải học liệu: {items_resp.text}")
+        st.error(extract_api_error(items_resp, "Không thể tải học liệu."))

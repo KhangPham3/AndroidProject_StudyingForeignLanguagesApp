@@ -1,6 +1,6 @@
 import streamlit as st
 
-from api_client import require_lecturer_session, safe_api_request
+from api_client import extract_api_error, require_lecturer_session, safe_api_request, safe_json
 from theme import apply_studio_theme, render_avatar_row
 
 st.set_page_config(page_title="Quản lý Tài khoản", layout="wide")
@@ -18,7 +18,7 @@ GENDER_OPTIONS = {"": "—", "MALE": "Nam", "FEMALE": "Nữ", "OTHER": "Khác"}
 GENDER_KEYS = list(GENDER_OPTIONS.keys())
 
 with st.expander("➕ Thêm tài khoản mới", expanded=False):
-    with st.form("admin_create_user_form", clear_on_submit=True):
+    with st.form("admin_create_user_form", clear_on_submit=False):
         r1c1, r1c2 = st.columns(2)
         with r1c1:
             new_full_name = st.text_input("Họ và tên *", placeholder="VD: Nguyễn Minh Anh")
@@ -69,11 +69,7 @@ with st.expander("➕ Thêm tài khoản mới", expanded=False):
                     st.success(f"Đã tạo tài khoản @{cleaned_username} ({new_role}).")
                     st.rerun()
                 else:
-                    try:
-                        detail = created_resp.json().get("detail", created_resp.text)
-                    except Exception:
-                        detail = created_resp.text
-                    st.error(f"Không thể tạo tài khoản: {detail}")
+                    st.error(f"Không thể tạo tài khoản: {extract_api_error(created_resp)}")
 
 resp = safe_api_request("GET", "/admin/users")
 if resp is None:
@@ -82,7 +78,10 @@ if resp.status_code != 200:
     st.error(f"Không thể tải danh sách người dùng: {resp.text}")
     st.stop()
 
-users = resp.json()
+users = safe_json(resp, default=None)
+if not isinstance(users, list):
+    st.error("Phản hồi danh sách người dùng từ máy chủ không hợp lệ.")
+    st.stop()
 fc1, fc2 = st.columns([2.2, 1.0])
 with fc1:
     search_q = st.text_input(
@@ -204,11 +203,11 @@ for u in filtered:
                         upd_payload["password"] = edit_password
                     upd = safe_api_request("PUT", f"/admin/users/{u['user_id']}", json=upd_payload)
                     if upd and upd.status_code == 200:
+                        updated_user = safe_json(upd, default=None)
+                        st.session_state.pop(f"pw_{u['user_id']}", None)
+                        if isinstance(updated_user, dict) and str(u["user_id"]) == str(current_user.get("user_id")):
+                            st.session_state["user"] = updated_user
                         st.success("Đã cập nhật tài khoản.")
                         st.rerun()
                     elif upd is not None:
-                        try:
-                            detail = upd.json().get("detail", upd.text)
-                        except Exception:
-                            detail = upd.text
-                        st.error(detail)
+                        st.error(extract_api_error(upd))

@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from api_client import require_lecturer_session, safe_api_request
+from api_client import extract_api_error, require_lecturer_session, safe_api_request, safe_json
 from theme import apply_studio_theme, render_kpi_card
 
 st.set_page_config(page_title="Thống kê Độ lệch AI", layout="wide")
@@ -16,7 +16,7 @@ if analytics_resp.status_code != 200:
     st.error(f"Không thể tải thống kê: {analytics_resp.text}")
     st.stop()
 
-stats = analytics_resp.json()
+stats = safe_json(analytics_resp, default={}) or {}
 total_approved = int(stats.get("total_approved", 0))
 c1, c2, c3, c4 = st.columns(4)
 c1.markdown(render_kpi_card("Bài đã duyệt", total_approved, "Co-Grading hoàn tất", "#2563EB"), unsafe_allow_html=True)
@@ -36,8 +36,11 @@ c4.markdown(
 st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
 subs_resp = safe_api_request("GET", "/admin/submissions", params={"status": "ADMIN_APPROVED"})
-if subs_resp and subs_resp.status_code == 200 and subs_resp.json():
-    raw_df = pd.DataFrame(subs_resp.json())
+subs_data = safe_json(subs_resp, default=None) if subs_resp and subs_resp.status_code == 200 else None
+if subs_resp is not None and subs_resp.status_code != 200:
+    st.error(f"Không thể tải danh sách bài nộp đã duyệt ({subs_resp.status_code}): {extract_api_error(subs_resp)}")
+elif isinstance(subs_data, list) and subs_data:
+    raw_df = pd.DataFrame(subs_data)
     display_df = pd.DataFrame(
         {
             "Mã bài": raw_df["submission_id"].astype(str).str.slice(0, 8),

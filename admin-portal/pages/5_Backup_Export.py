@@ -5,7 +5,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from api_client import get_api_base, require_lecturer_session, safe_api_request
+from api_client import extract_api_error, require_lecturer_session, safe_api_request, safe_json
 from theme import apply_studio_theme
 
 st.set_page_config(page_title="Sao lưu & Xuất báo cáo", layout="wide")
@@ -17,6 +17,9 @@ apply_studio_theme("Sao lưu CSDL & Xuất Báo cáo")
 if "backup_restore_notice" in st.session_state:
     st.success(st.session_state.pop("backup_restore_notice"))
 
+st.session_state.setdefault("restore_uploader_version", 0)
+st.session_state.setdefault("portal_dl_store", {})
+
 
 def _extract_filename(content_disposition: str | None, fallback: str) -> str:
     if not content_disposition:
@@ -25,46 +28,39 @@ def _extract_filename(content_disposition: str | None, fallback: str) -> str:
     return match.group(1) if match else fallback
 
 
-def _fetch_file(path: str, params: dict[str, Any], fallback_name: str) -> tuple[bytes | None, str, str | None]:
+def _fetch_file_on_demand(path: str, params: dict[str, Any], fallback_name: str) -> tuple[bytes | None, str, str | None]:
     resp = safe_api_request("GET", path, params=params, timeout=60.0)
     if resp is None:
         return None, fallback_name, "Không kết nối được tới máy chủ Backend."
     if resp.status_code != 200:
-        return None, fallback_name, f"Lỗi ({resp.status_code}): {resp.text}"
+        return None, fallback_name, f"Lỗi ({resp.status_code}): {extract_api_error(resp)}"
     filename = _extract_filename(resp.headers.get("content-disposition"), fallback_name)
     return resp.content, filename, None
 
 
-@st.cache_data(ttl=15, show_spinner=False)
-def _cached_download(
-    api_base: str,
-    token_prefix: str,
-    path: str,
-    params_tuple: tuple[tuple[str, str], ...],
-    fallback_name: str,
-) -> tuple[bytes | None, str, str | None]:
-    _ = (api_base, token_prefix)
-    return _fetch_file(path, dict(params_tuple), fallback_name)
+def _session_dl_slot(slot_key: str) -> tuple[bytes, str] | None:
+    store = st.session_state.get("portal_dl_store", {})
+    uid = str(current_user.get("user_id", ""))
+    entry = store.get(f"{uid}:{slot_key}")
+    return entry if isinstance(entry, tuple) and len(entry) == 2 else None
 
 
-def _download_bytes(path: str, params: dict[str, Any], fallback_name: str) -> tuple[bytes | None, str, str | None]:
-    token = st.session_state.get("access_token", "")
-    key_params = tuple(sorted((k, str(v)) for k, v in params.items() if v is not None))
-    return _cached_download(get_api_base(), token[:16], path, key_params, fallback_name)
+def _save_session_dl_slot(slot_key: str, data: bytes, filename: str) -> None:
+    store = dict(st.session_state.get("portal_dl_store", {}))
+    uid = str(current_user.get("user_id", ""))
+    store[f"{uid}:{slot_key}"] = (data, filename)
+    st.session_state["portal_dl_store"] = store
 
 
 # ============================================================
 # KHU VỰC 1: XUẤT BÁO CÁO (ADMIN & LECTURER)
 # ============================================================
 with st.container(border=True):
-    header_l, header_r = st.columns([4, 1])
-    with header_l:
-        st.subheader("1. Xuất báo cáo học tập & chấm điểm")
-        st.caption("Không bao gồm dữ liệu nhạy cảm (`password_hash`, `fcm_token`). File CSV có UTF-8 BOM mở chuẩn trên Excel.")
-    with header_r:
-        if st.button("Làm mới dữ liệu", use_container_width=True):
-            st.cache_data.clear()
-            st.rerun()
+    st.subheader("1. Xuất báo cáo học tập & chấm điểm")
+    st.caption(
+        "Không bao gồm dữ liệu nhạy cảm (`password_hash`, `fcm_token`). "
+        "File CSV có UTF-8 BOM mở chuẩn trên Excel. Nhấn tạo file để tải xuống theo yêu cầu."
+    )
 
     c_skill, c_status = st.columns(2)
     with c_skill:
@@ -84,59 +80,80 @@ with st.container(border=True):
     if status_choice != "Tất cả":
         filter_params["status"] = status_choice
 
-    xlsx_bytes, xlsx_name, xlsx_err = _download_bytes(
-        "/admin/reports/export",
-        {"format": "xlsx", "report_type": "all", **filter_params},
-        "ailang_report_all.xlsx",
-    )
-    subs_bytes, subs_name, subs_err = _download_bytes(
-        "/admin/reports/export",
-        {"format": "csv", "report_type": "submissions", **filter_params},
-        "ailang_report_submissions.csv",
-    )
-    lrn_bytes, lrn_name, lrn_err = _download_bytes(
-        "/admin/reports/export",
-        {"format": "csv", "report_type": "learners"},
-        "ailang_report_learners.csv",
-    )
-
+    filter_sig = f"{skill_choice}:{status_choice}"
     b1, b2, b3 = st.columns(3)
+
     with b1:
-        if xlsx_bytes is not None:
+        slot = f"xlsx:{filter_sig}"
+        if st.button("Tạo Báo cáo Excel (.xlsx)", type="primary", use_container_width=True):
+            with st.spinner("Đang tạo workbook Excel..."):
+                raw, fname, err = _fetch_file_on_demand(
+                    "/admin/reports/export",
+                    {"format": "xlsx", "report_type": "all", **filter_params},
+                    "ailang_report_all.xlsx",
+                )
+            if raw is not None:
+                _save_session_dl_slot(slot, raw, fname)
+            else:
+                st.error(err or "Không thể tạo file Excel.")
+        ready = _session_dl_slot(slot)
+        if ready is not None:
             st.download_button(
-                label="Báo cáo Tổng hợp Excel (.xlsx - 3 sheet)",
-                data=xlsx_bytes,
-                file_name=xlsx_name,
+                label=f"Tải {ready[1]}",
+                data=ready[0],
+                file_name=ready[1],
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                type="primary",
                 use_container_width=True,
+                key=f"dl_{slot}",
             )
-        else:
-            st.error(xlsx_err or "Không thể chuẩn bị file Excel.")
 
     with b2:
-        if subs_bytes is not None:
+        slot = f"csv_subs:{filter_sig}"
+        if st.button("Tạo CSV Bài nộp (.csv)", use_container_width=True):
+            with st.spinner("Đang tạo CSV bài nộp..."):
+                raw, fname, err = _fetch_file_on_demand(
+                    "/admin/reports/export",
+                    {"format": "csv", "report_type": "submissions", **filter_params},
+                    "ailang_report_submissions.csv",
+                )
+            if raw is not None:
+                _save_session_dl_slot(slot, raw, fname)
+            else:
+                st.error(err or "Không thể tạo file CSV bài nộp.")
+        ready = _session_dl_slot(slot)
+        if ready is not None:
             st.download_button(
-                label="Bảng điểm Bài nộp (.csv)",
-                data=subs_bytes,
-                file_name=subs_name,
+                label=f"Tải {ready[1]}",
+                data=ready[0],
+                file_name=ready[1],
                 mime="text/csv",
                 use_container_width=True,
+                key=f"dl_{slot}",
             )
-        else:
-            st.error(subs_err or "Không thể chuẩn bị file CSV bài nộp.")
 
     with b3:
-        if lrn_bytes is not None:
+        slot = "csv_learners"
+        if st.button("Tạo CSV Học viên (.csv)", use_container_width=True):
+            with st.spinner("Đang tạo CSV học viên..."):
+                raw, fname, err = _fetch_file_on_demand(
+                    "/admin/reports/export",
+                    {"format": "csv", "report_type": "learners"},
+                    "ailang_report_learners.csv",
+                )
+            if raw is not None:
+                _save_session_dl_slot(slot, raw, fname)
+            else:
+                st.error(err or "Không thể tạo file CSV học viên.")
+        ready = _session_dl_slot(slot)
+        if ready is not None:
             st.download_button(
-                label="Tiến độ Học viên (.csv)",
-                data=lrn_bytes,
-                file_name=lrn_name,
+                label=f"Tải {ready[1]}",
+                data=ready[0],
+                file_name=ready[1],
                 mime="text/csv",
                 use_container_width=True,
+                key=f"dl_{slot}",
             )
-        else:
-            st.error(lrn_err or "Không thể chuẩn bị file CSV học viên.")
 
 # ============================================================
 # KHU VỰC 2: SAO LƯU & KHÔI PHỤC CSDL (CHỈ ADMIN)
@@ -147,49 +164,60 @@ if is_admin:
         st.subheader("2. Sao lưu & Khôi phục CSDL (Chỉ ADMIN)")
         st.caption("Sao lưu/khôi phục toàn bộ 8 bảng bằng Pure-Python SQLAlchemy — không cần cài `pg_dump`/`psql`.")
 
-        json_bytes, json_name, json_err = _download_bytes(
-            "/admin/backup/download",
-            {"format": "json"},
-            "ailang_backup.json",
-        )
-        sql_bytes, sql_name, sql_err = _download_bytes(
-            "/admin/backup/download",
-            {"format": "sql"},
-            "ailang_backup.sql",
-        )
-
         col_bak1, col_bak2 = st.columns(2)
         with col_bak1:
-            if json_bytes is not None:
+            if st.button("Tạo bản sao lưu JSON (.json)", type="primary", use_container_width=True):
+                with st.spinner("Đang sao lưu 8 bảng ra JSON..."):
+                    raw, fname, err = _fetch_file_on_demand(
+                        "/admin/backup/download",
+                        {"format": "json"},
+                        "ailang_backup.json",
+                    )
+                if raw is not None:
+                    _save_session_dl_slot("bak_json", raw, fname)
+                else:
+                    st.error(err or "Không thể tạo file backup JSON.")
+            ready = _session_dl_slot("bak_json")
+            if ready is not None:
                 st.download_button(
-                    label="Tải Backup JSON (.json - Khôi phục 1-click)",
-                    data=json_bytes,
-                    file_name=json_name,
+                    label=f"Tải {ready[1]}",
+                    data=ready[0],
+                    file_name=ready[1],
                     mime="application/json",
-                    type="primary",
                     use_container_width=True,
+                    key="dl_bak_json",
                 )
-            else:
-                st.error(json_err or "Không thể tạo file backup JSON.")
 
         with col_bak2:
-            if sql_bytes is not None:
+            if st.button("Tạo bản sao lưu SQL (.sql)", use_container_width=True):
+                with st.spinner("Đang sao lưu 8 bảng ra SQL..."):
+                    raw, fname, err = _fetch_file_on_demand(
+                        "/admin/backup/download",
+                        {"format": "sql"},
+                        "ailang_backup.sql",
+                    )
+                if raw is not None:
+                    _save_session_dl_slot("bak_sql", raw, fname)
+                else:
+                    st.error(err or "Không thể tạo file backup SQL.")
+            ready = _session_dl_slot("bak_sql")
+            if ready is not None:
                 st.download_button(
-                    label="Tải Backup SQL (.sql - PostgreSQL/psql)",
-                    data=sql_bytes,
-                    file_name=sql_name,
+                    label=f"Tải {ready[1]}",
+                    data=ready[0],
+                    file_name=ready[1],
                     mime="application/sql",
                     use_container_width=True,
+                    key="dl_bak_sql",
                 )
-            else:
-                st.error(sql_err or "Không thể tạo file backup SQL.")
 
         st.divider()
         st.markdown("**Khôi phục CSDL từ file Backup `.json`**")
+        uploader_key = f"restore_json_uploader_{st.session_state['restore_uploader_version']}"
         uploaded = st.file_uploader(
             "Chọn file sao lưu (.json)",
             type=["json"],
-            key="restore_json_uploader",
+            key=uploader_key,
         )
 
         preview_valid = False
@@ -241,14 +269,16 @@ if is_admin:
                     timeout=60.0,
                 )
             if resp is not None and resp.status_code == 200:
-                res_data = resp.json()
+                res_data = safe_json(resp, default={}) or {}
                 counts_summary = ", ".join(
                     f"{tbl}: {cnt}" for tbl, cnt in res_data.get("restored_counts", {}).items()
                 )
-                st.cache_data.clear()
+                st.session_state["portal_dl_store"] = {}
+                st.session_state["confirm_restore_checkbox"] = False
+                st.session_state["restore_uploader_version"] += 1
                 st.session_state["backup_restore_notice"] = (
                     f"Khôi phục thành công {res_data.get('total_records', 0)} bản ghi ({counts_summary})."
                 )
                 st.rerun()
             elif resp is not None:
-                st.error(f"Khôi phục thất bại ({resp.status_code}): {resp.text}")
+                st.error(f"Khôi phục thất bại ({resp.status_code}): {extract_api_error(resp)}")

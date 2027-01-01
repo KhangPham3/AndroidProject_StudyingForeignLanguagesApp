@@ -2,7 +2,7 @@ import html
 
 import streamlit as st
 
-from api_client import require_lecturer_session, safe_api_request
+from api_client import extract_api_error, require_lecturer_session, safe_api_request, safe_json
 from theme import apply_studio_theme, render_phoneme_chips, render_skill_badge, render_status_pill
 
 st.set_page_config(page_title="Chấm điểm Song song & Trình độ", layout="wide")
@@ -42,8 +42,12 @@ def render_highlighted_answer(text: str, grammar_issues: list[dict]) -> str:
 
 
 assign_resp = safe_api_request("GET", "/assignments")
-assign_list = assign_resp.json() if assign_resp and assign_resp.status_code == 200 else []
-assign_map = {a["assignment_id"]: a for a in assign_list}
+assign_ok = bool(assign_resp and assign_resp.status_code == 200)
+assign_list = safe_json(assign_resp, []) if assign_ok else []
+if not isinstance(assign_list, list):
+    assign_list = []
+    assign_ok = False
+assign_map = {a["assignment_id"]: a for a in assign_list if isinstance(a, dict) and "assignment_id" in a}
 
 tab_subs, tab_placement = st.tabs(["Chấm điểm Bài tập", "Phân loại Trình độ (Placement Test)"])
 
@@ -58,131 +62,138 @@ with tab_subs:
 
     resp = safe_api_request("GET", "/admin/submissions", params={"status": status_filter})
     if resp is None:
-        st.stop()
-    if resp.status_code != 200:
-        st.error(f"Không thể tải hàng đợi: {resp.text}")
-        st.stop()
-
-    submissions = resp.json()
-    if not submissions:
-        st.info(f"Hiện không có bài nộp nào ở mục {selected_label}.")
+        st.warning("Chưa thể kết nối Backend để tải hàng đợi chấm điểm.")
+    elif resp.status_code != 200:
+        st.error(extract_api_error(resp, "Không thể tải hàng đợi chấm điểm."))
     else:
-        for sub in submissions:
-            assign_info = assign_map.get(sub["assignment_id"], {})
-            assign_title = assign_info.get("title", f"Bài tập #{sub['assignment_id'][:6]}")
-            skill_label = assign_info.get("skill_type", "WRITING")
-            ai_fb = sub.get("ai_feedback") or {}
+        submissions = safe_json(resp, [])
+        if not isinstance(submissions, list):
+            submissions = []
+        if not submissions:
+            st.info(f"Hiện không có bài nộp nào ở mục {selected_label}.")
+        else:
+            for sub in submissions:
+                assign_info = assign_map.get(sub["assignment_id"], {})
+                assign_title = assign_info.get("title", f"Bài tập #{str(sub['assignment_id'])[:6]}")
+                skill_label = assign_info.get("skill_type", "WRITING")
+                ai_fb = sub.get("ai_feedback") if isinstance(sub.get("ai_feedback"), dict) else {}
 
-            ai_txt = f"{sub['ai_score']:.1f} đ" if sub.get("ai_score") is not None else "—"
-            with st.container(border=True):
-                st.markdown(
-                    f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>"
-                    f"<div>{render_skill_badge(skill_label)} <span style='font-weight:700;font-size:1.05rem;margin-left:6px;'>{html.escape(assign_title)}</span></div>"
-                    f"<div>{render_status_pill(sub['status'])} <span style='font-weight:700;color:#2563EB;margin-left:8px;'>AI: {ai_txt}</span></div>"
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
+                ai_txt = f"{float(sub['ai_score']):.1f} đ" if sub.get("ai_score") is not None else "—"
+                with st.container(border=True):
+                    st.markdown(
+                        f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>"
+                        f"<div>{render_skill_badge(skill_label)} <span style='font-weight:700;font-size:1.05rem;margin-left:6px;'>{html.escape(str(assign_title))}</span></div>"
+                        f"<div>{render_status_pill(sub['status'])} <span style='font-weight:700;color:#2563EB;margin-left:8px;'>AI: {ai_txt}</span></div>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
 
-                col_left, col_right = st.columns([1.2, 1])
+                    col_left, col_right = st.columns([1.2, 1])
 
-                with col_left:
-                    if assign_info.get("content_prompt"):
-                        st.caption(assign_info["content_prompt"])
+                    with col_left:
+                        if assign_info.get("content_prompt"):
+                            st.caption(assign_info["content_prompt"])
 
-                    issues = ai_fb.get("grammar_issues") or []
-                    if ai_fb.get("method") == "speech_gop":
-                        sp_scores = ai_fb.get("scores") or {}
-                        st.markdown(
-                            "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px 0;'>"
-                            f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>Accuracy {sp_scores.get('accuracy', 0.0):.0f}</span>"
-                            f"<span class='soft-pill' style='background:#F0F9FF;color:#0369A1;'>Fluency {sp_scores.get('fluency', 0.0):.0f}</span>"
-                            f"<span class='soft-pill' style='background:#ECFDF5;color:#047857;'>Completeness {sp_scores.get('completeness', 0.0):.0f}</span>"
-                            f"<span class='soft-pill' style='background:#FFFBEB;color:#B45309;'>Prosody {sp_scores.get('prosody', 0.0):.0f}</span>"
-                            "</div>",
-                            unsafe_allow_html=True,
-                        )
-                        st.caption(sub["student_answer"])
-                        phonemes = ai_fb.get("phonemes") or []
-                        if phonemes:
-                            st.markdown(render_phoneme_chips(phonemes), unsafe_allow_html=True)
-                    elif issues:
-                        st.markdown(
-                            f"<div style='padding:12px 14px;background:#F8FAFC;border-radius:12px;line-height:1.65;'>"
-                            f"{render_highlighted_answer(sub['student_answer'], issues)}</div>",
-                            unsafe_allow_html=True,
-                        )
-                        for iss in issues[:5]:
-                            repl = ", ".join(iss.get("replacements") or [])
-                            st.caption(f"Góp ý: {iss.get('message')} → {repl or '—'}")
-                    else:
-                        st.markdown(
-                            f"<div style='padding:12px 14px;background:#F8FAFC;border-radius:12px;line-height:1.6;'>"
-                            f"{html.escape(sub['student_answer'])}</div>",
-                            unsafe_allow_html=True,
-                        )
-
-                    with st.expander("Chi tiết kỹ thuật AI"):
-                        st.json(ai_fb)
-
-                with col_right:
-                    if sub["status"] != "ADMIN_APPROVED":
-                        default_score = float(sub["ai_score"]) if sub.get("ai_score") is not None else 75.0
-                        lecturer_score = st.number_input(
-                            "Điểm Giảng viên (0 - 100)",
-                            min_value=0.0,
-                            max_value=100.0,
-                            value=default_score,
-                            step=0.5,
-                            key=f"score_{sub['submission_id']}",
-                        )
-                        if sub.get("ai_score") is not None:
-                            preview_delta = abs(float(sub["ai_score"]) - lecturer_score)
-                            badge_bg, badge_fg = ("#ECFDF5", "#047857") if preview_delta <= 15.0 else ("#FFFBEB", "#B45309")
+                        issues = ai_fb.get("grammar_issues") or []
+                        if ai_fb.get("method") == "speech_gop":
+                            sp_scores = ai_fb.get("scores") or {}
                             st.markdown(
-                                f"<span class='soft-pill' style='background:{badge_bg};color:{badge_fg};'>"
-                                f"Độ lệch |AI - GV|: {preview_delta:.1f} đ</span>",
+                                "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px 0;'>"
+                                f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>Accuracy {sp_scores.get('accuracy', 0.0):.0f}</span>"
+                                f"<span class='soft-pill' style='background:#F0F9FF;color:#0369A1;'>Fluency {sp_scores.get('fluency', 0.0):.0f}</span>"
+                                f"<span class='soft-pill' style='background:#ECFDF5;color:#047857;'>Completeness {sp_scores.get('completeness', 0.0):.0f}</span>"
+                                f"<span class='soft-pill' style='background:#FFFBEB;color:#B45309;'>Prosody {sp_scores.get('prosody', 0.0):.0f}</span>"
+                                "</div>",
                                 unsafe_allow_html=True,
                             )
-                            st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-
-                        lecturer_feedback = st.text_area(
-                            "Nhận xét Giảng viên",
-                            key=f"fb_{sub['submission_id']}",
-                            height=92,
-                        )
-                        if st.button("Duyệt điểm", type="primary", key=f"btn_{sub['submission_id']}", use_container_width=True):
-                            app_resp = safe_api_request(
-                                "PUT",
-                                f"/admin/submissions/{sub['submission_id']}/approve",
-                                json={
-                                    "lecturer_score": lecturer_score,
-                                    "lecturer_feedback": lecturer_feedback,
-                                },
+                            st.caption(sub.get("student_answer") or "")
+                            phonemes = ai_fb.get("phonemes") or []
+                            if phonemes:
+                                st.markdown(render_phoneme_chips(phonemes), unsafe_allow_html=True)
+                        elif issues:
+                            st.markdown(
+                                f"<div style='padding:12px 14px;background:#F8FAFC;border-radius:12px;line-height:1.65;'>"
+                                f"{render_highlighted_answer(str(sub.get('student_answer') or ''), issues)}</div>",
+                                unsafe_allow_html=True,
                             )
-                            if app_resp and app_resp.status_code == 200:
-                                st.success("Đã duyệt điểm thành công.")
-                                st.rerun()
-                            elif app_resp is not None:
-                                st.error(f"Lỗi duyệt bài: {app_resp.text}")
-                    else:
-                        st.markdown(
-                            f"<div style='padding:12px 14px;background:#ECFDF5;border-radius:12px;'>"
-                            f"<div style='font-weight:700;color:#047857;'>Điểm cuối: {sub.get('final_score')} đ</div>"
-                            f"<div style='font-size:0.84rem;color:#047857;'>Độ lệch AI–GV: {sub.get('inter_rater_agreement')} đ</div>"
-                            f"</div>",
-                            unsafe_allow_html=True,
-                        )
-                        if sub.get("lecturer_feedback"):
-                            st.caption(f"Nhận xét: {sub['lecturer_feedback']}")
+                            for iss in issues[:5]:
+                                repl = ", ".join(iss.get("replacements") or [])
+                                st.caption(f"Góp ý: {iss.get('message')} → {repl or '—'}")
+                        else:
+                            st.markdown(
+                                f"<div style='padding:12px 14px;background:#F8FAFC;border-radius:12px;line-height:1.6;'>"
+                                f"{html.escape(str(sub.get('student_answer') or ''))}</div>",
+                                unsafe_allow_html=True,
+                            )
+
+                        with st.expander("Chi tiết kỹ thuật AI"):
+                            st.json(ai_fb)
+
+                    with col_right:
+                        if sub["status"] != "ADMIN_APPROVED":
+                            default_score = float(sub["ai_score"]) if sub.get("ai_score") is not None else 75.0
+                            lecturer_score = st.number_input(
+                                "Điểm Giảng viên (0 - 100)",
+                                min_value=0.0,
+                                max_value=100.0,
+                                value=default_score,
+                                step=0.5,
+                                key=f"score_{sub['submission_id']}",
+                            )
+                            if sub.get("ai_score") is not None:
+                                preview_delta = abs(float(sub["ai_score"]) - lecturer_score)
+                                badge_bg, badge_fg = ("#ECFDF5", "#047857") if preview_delta <= 15.0 else ("#FFFBEB", "#B45309")
+                                st.markdown(
+                                    f"<span class='soft-pill' style='background:{badge_bg};color:{badge_fg};'>"
+                                    f"Độ lệch |AI - GV|: {preview_delta:.1f} đ</span>",
+                                    unsafe_allow_html=True,
+                                )
+                                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+                            lecturer_feedback = st.text_area(
+                                "Nhận xét Giảng viên",
+                                key=f"fb_{sub['submission_id']}",
+                                height=92,
+                            )
+                            if st.button("Duyệt điểm", type="primary", key=f"btn_{sub['submission_id']}", use_container_width=True):
+                                app_resp = safe_api_request(
+                                    "PUT",
+                                    f"/admin/submissions/{sub['submission_id']}/approve",
+                                    json={
+                                        "lecturer_score": lecturer_score,
+                                        "lecturer_feedback": lecturer_feedback,
+                                    },
+                                )
+                                if app_resp and app_resp.status_code == 200:
+                                    st.success("Đã duyệt điểm thành công.")
+                                    st.rerun()
+                                elif app_resp is not None:
+                                    st.error(extract_api_error(app_resp, "Lỗi duyệt bài."))
+                        else:
+                            final_score_txt = f"{float(sub['final_score']):.1f} đ" if sub.get("final_score") is not None else "—"
+                            ira_txt = f"{float(sub['inter_rater_agreement']):.1f} đ" if sub.get("inter_rater_agreement") is not None else "—"
+                            st.markdown(
+                                f"<div style='padding:12px 14px;background:#ECFDF5;border-radius:12px;'>"
+                                f"<div style='font-weight:700;color:#047857;'>Điểm cuối: {final_score_txt}</div>"
+                                f"<div style='font-size:0.84rem;color:#047857;'>Độ lệch AI–GV: {ira_txt}</div>"
+                                f"</div>",
+                                unsafe_allow_html=True,
+                            )
+                            if sub.get("lecturer_feedback"):
+                                st.caption(f"Nhận xét: {sub['lecturer_feedback']}")
 
 with tab_placement:
+    if not assign_ok:
+        st.warning("Không tải được danh sách bài tập gợi ý. Vẫn có thể điều chỉnh trình độ CEFR mà không ghi đè bài tập gợi ý hiện tại.")
     pl_resp = safe_api_request("GET", "/admin/placement-results")
     if pl_resp is None:
         st.info("Không kết nối được tới API kết quả kiểm tra.")
     elif pl_resp.status_code != 200:
-        st.error(f"Không thể tải danh sách bài test: {pl_resp.text}")
+        st.error(extract_api_error(pl_resp, "Không thể tải danh sách bài test."))
     else:
-        records = pl_resp.json()
+        records = safe_json(pl_resp, [])
+        if not isinstance(records, list):
+            records = []
         if not records:
             st.info("Chưa có học viên nào làm bài test phân loại trình độ.")
         else:
@@ -192,7 +203,7 @@ with tab_placement:
                     top_l, top_r = st.columns([3, 1.4])
                     with top_l:
                         st.markdown(
-                            f"**{html.escape(rec['full_name'])}** ({html.escape(rec['email'])})"
+                            f"**{html.escape(str(rec['full_name']))}** ({html.escape(str(rec['email']))})"
                         )
                         st.markdown(
                             f"<span class='soft-pill' style='background:#EFF6FF;color:#2563EB;'>AI đề xuất: {html.escape(str(rec['ai_recommended_level']))}</span> "
@@ -236,6 +247,7 @@ with tab_placement:
                                 "Bài tập gợi ý cho học viên",
                                 options=all_assign_ids,
                                 default=default_recs,
+                                disabled=not assign_ok,
                                 format_func=lambda aid: f"[{assign_map[aid]['skill_type']}] {assign_map[aid]['title']}",
                                 key=f"pl_recs_{rec['submission_id']}",
                             )
@@ -245,17 +257,20 @@ with tab_placement:
                             key=f"pl_note_{rec['submission_id']}",
                         )
                         if st.form_submit_button("Lưu điều chỉnh trình độ & gợi ý", type="primary"):
+                            payload = {
+                                "adjusted_level": new_level,
+                                "lecturer_note": note,
+                            }
+                            if assign_ok:
+                                payload["recommended_assignment_ids"] = selected_recs or None
                             adj_resp = safe_api_request(
                                 "PUT",
                                 f"/admin/placement-results/{rec['submission_id']}/adjust",
-                                json={
-                                    "adjusted_level": new_level,
-                                    "lecturer_note": note,
-                                    "recommended_assignment_ids": selected_recs or None,
-                                },
+                                json=payload,
                             )
                             if adj_resp and adj_resp.status_code == 200:
+                                st.session_state.pop(f"pl_recs_{rec['submission_id']}", None)
                                 st.success(f"Đã cập nhật trình độ {rec['full_name']} → {new_level}.")
                                 st.rerun()
                             elif adj_resp is not None:
-                                st.error(f"Lỗi cập nhật: {adj_resp.text}")
+                                st.error(extract_api_error(adj_resp, "Lỗi cập nhật trình độ."))

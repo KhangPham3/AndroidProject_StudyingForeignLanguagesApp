@@ -2,7 +2,7 @@ import html
 
 import streamlit as st
 
-from api_client import DEFAULT_API_BASE, api_request, safe_api_request
+from api_client import DEFAULT_API_BASE, api_request, extract_api_error, safe_api_request, safe_json, validate_api_base_url
 from theme import apply_studio_theme, render_avatar_row, render_kpi_card, render_skill_badge
 
 st.set_page_config(
@@ -27,8 +27,18 @@ with st.sidebar:
             st.rerun()
 
     with st.expander("Cấu hình máy chủ", expanded=False):
-        api_url = st.text_input("Backend API", value=st.session_state.get("api_base_url", DEFAULT_API_BASE))
-        st.session_state["api_base_url"] = api_url
+        current_api = st.session_state.get("api_base_url", DEFAULT_API_BASE)
+        api_url = st.text_input("Backend API", value=current_api)
+        validated_url = validate_api_base_url(api_url)
+        if validated_url is None:
+            st.error("URL không hợp lệ (chỉ chấp nhận http:// hoặc https://).")
+        elif validated_url != current_api.rstrip("/"):
+            st.session_state["api_base_url"] = validated_url
+            st.session_state.pop("access_token", None)
+            st.session_state.pop("user", None)
+            st.session_state.pop("portal_dl_store", None)
+            st.info("Đã đổi máy chủ API. Vui lòng đăng nhập lại.")
+            st.rerun()
 
 if not st.session_state.get("access_token") or "user" not in st.session_state:
     if st.session_state.pop("auth_expired", False):
@@ -51,20 +61,29 @@ if not st.session_state.get("access_token") or "user" not in st.session_state:
                         with_auth=False,
                     )
                     if resp.status_code == 200:
-                        data = resp.json()
-                        role = data["user"]["role"]
-                        if role not in ("LECTURER", "ADMIN"):
-                            st.error("Chỉ tài khoản LECTURER hoặc ADMIN được phép truy cập.")
+                        data = safe_json(resp, default=None)
+                        if not isinstance(data, dict) or "user" not in data or "access_token" not in data:
+                            st.error("Phản hồi đăng nhập từ máy chủ không hợp lệ.")
                         else:
-                            st.session_state["access_token"] = data["access_token"]
-                            st.session_state["user"] = data["user"]
-                            st.rerun()
+                            role = data["user"]["role"]
+                            if role not in ("LECTURER", "ADMIN"):
+                                st.error("Chỉ tài khoản LECTURER hoặc ADMIN được phép truy cập.")
+                            else:
+                                st.session_state["access_token"] = data["access_token"]
+                                st.session_state["user"] = data["user"]
+                                st.rerun()
+                    elif resp.status_code in (401, 403):
+                        st.error(extract_api_error(resp, "Sai thông tin đăng nhập hoặc tài khoản bị khóa."))
+                    elif resp.status_code == 429:
+                        st.warning(extract_api_error(resp, "Bạn gửi quá nhiều yêu cầu. Vui lòng đợi ít phút."))
                     else:
-                        st.error(f"Sai thông tin đăng nhập ({resp.status_code}).")
+                        st.error(f"Lỗi máy chủ ({resp.status_code}): {extract_api_error(resp)}")
                 except Exception as exc:
                     st.error(f"Lỗi kết nối Backend: {exc}")
 
             with st.expander("Quên mật khẩu?", expanded=False):
+                if "forgot_flash_ok" in st.session_state:
+                    st.success(st.session_state.pop("forgot_flash_ok"))
                 st.caption("Bước 1: Nhập email tài khoản để nhận mã OTP 6 số (hiệu lực 5 phút).")
                 with st.form("forgot_otp_form"):
                     reset_email = st.text_input(
@@ -85,22 +104,19 @@ if not st.session_state.get("access_token") or "user" not in st.session_state:
                             with_auth=False,
                         )
                         if otp_resp is not None:
-                            try:
-                                body = otp_resp.json()
-                            except Exception:
-                                body = {}
                             if otp_resp.status_code == 200:
+                                body = safe_json(otp_resp, default={}) or {}
                                 st.session_state["forgot_reset_email"] = cleaned_email
-                                st.success(
-                                    body.get(
-                                        "message",
-                                        "Mã OTP 6 chữ số đã được gửi tới email của bạn (hiệu lực 5 phút).",
-                                    )
+                                st.session_state["reset_email_input"] = cleaned_email
+                                st.session_state["forgot_flash_ok"] = body.get(
+                                    "message",
+                                    "Mã OTP 6 chữ số đã được gửi tới email của bạn (hiệu lực 5 phút).",
                                 )
+                                st.rerun()
                             elif otp_resp.status_code == 429:
-                                st.warning(body.get("detail", "Vui lòng đợi 30 giây trước khi gửi lại mã OTP."))
+                                st.warning(extract_api_error(otp_resp, "Vui lòng đợi 30 giây trước khi gửi lại mã OTP."))
                             else:
-                                st.error(body.get("detail", f"Không thể gửi mã OTP ({otp_resp.status_code})."))
+                                st.error(extract_api_error(otp_resp, f"Không thể gửi mã OTP ({otp_resp.status_code})."))
 
                 st.divider()
                 st.caption("Bước 2: Nhập mã OTP 6 chữ số và mật khẩu mới.")
@@ -133,25 +149,41 @@ if not st.session_state.get("access_token") or "user" not in st.session_state:
                             with_auth=False,
                         )
                         if reset_resp is not None:
-                            try:
-                                body = reset_resp.json()
-                            except Exception:
-                                body = {}
                             if reset_resp.status_code == 200:
-                                st.session_state.pop("forgot_reset_email", None)
-                                st.success(body.get("message", "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập."))
+                                body = safe_json(reset_resp, default={}) or {}
+                                for k in (
+                                    "forgot_reset_email",
+                                    "forgot_email_input",
+                                    "reset_email_input",
+                                    "reset_otp_input",
+                                    "reset_new_pw_input",
+                                    "reset_confirm_pw_input",
+                                ):
+                                    st.session_state.pop(k, None)
+                                st.session_state["forgot_flash_ok"] = body.get(
+                                    "message",
+                                    "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập.",
+                                )
+                                st.rerun()
                             else:
-                                st.error(body.get("detail", f"Đặt lại mật khẩu thất bại ({reset_resp.status_code})."))
+                                st.error(extract_api_error(reset_resp, f"Đặt lại mật khẩu thất bại ({reset_resp.status_code})."))
 else:
     assign_resp = safe_api_request("GET", "/assignments")
     items_resp = safe_api_request("GET", "/learning-items")
     queue_resp = safe_api_request("GET", "/admin/submissions", params={"status": "AI_PROCESSED"})
     analytics_resp = safe_api_request("GET", "/admin/analytics/agreement")
 
-    items_count = len(items_resp.json()) if items_resp and items_resp.status_code == 200 else "—"
-    assign_list = assign_resp.json() if assign_resp and assign_resp.status_code == 200 else []
-    queue_list = queue_resp.json() if queue_resp and queue_resp.status_code == 200 else []
-    stats = analytics_resp.json() if analytics_resp and analytics_resp.status_code == 200 else None
+    items_list = safe_json(items_resp, default=[]) if items_resp and items_resp.status_code == 200 else None
+    assign_list = safe_json(assign_resp, default=[]) if assign_resp and assign_resp.status_code == 200 else None
+    queue_list = safe_json(queue_resp, default=[]) if queue_resp and queue_resp.status_code == 200 else None
+    stats = safe_json(analytics_resp, default=None) if analytics_resp and analytics_resp.status_code == 200 else None
+
+    if any(x is None for x in (items_list, assign_list, queue_list, stats)):
+        st.warning("Một số API Backend đang lỗi hoặc không phản hồi JSON hợp lệ. Dữ liệu hiển thị có thể chưa đầy đủ.")
+
+    items_count = len(items_list) if isinstance(items_list, list) else "—"
+    assign_list = assign_list if isinstance(assign_list, list) else []
+    queue_list = queue_list if isinstance(queue_list, list) else []
 
     k1, k2, k3, k4 = st.columns(4)
     k1.markdown(render_kpi_card("Học liệu IPA", items_count, "Thẻ ôn tập FSRS", "#2563EB"), unsafe_allow_html=True)
