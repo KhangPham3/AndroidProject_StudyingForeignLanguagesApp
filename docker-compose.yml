@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_local_env}
       POSTGRES_DB: ${POSTGRES_DB:-ailang_db}
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/init_database.sql:/docker-entrypoint-initdb.d/01_init_database.sql:ro
@@ -43,7 +43,7 @@ services:
       - path: .env
         required: false
     environment:
-      USE_MOCK_AI: "false"
+      USE_MOCK_AI: ${USE_MOCK_AI:-false}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ailang_user}:${POSTGRES_PASSWORD:-change_me_in_local_env}@postgres:5432/${POSTGRES_DB:-ailang_db}
       DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ailang_user}:${POSTGRES_PASSWORD:-change_me_in_local_env}@postgres:5432/${POSTGRES_DB:-ailang_db}
       REDIS_URL: redis://redis:6379/0
@@ -79,7 +79,7 @@ services:
       - path: .env
         required: false
     environment:
-      USE_MOCK_AI: "false"
+      USE_MOCK_AI: ${USE_MOCK_AI:-false}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ailang_user}:${POSTGRES_PASSWORD:-change_me_in_local_env}@postgres:5432/${POSTGRES_DB:-ailang_db}
       DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ailang_user}:${POSTGRES_PASSWORD:-change_me_in_local_env}@postgres:5432/${POSTGRES_DB:-ailang_db}
       REDIS_URL: redis://redis:6379/0
@@ -95,7 +95,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import glob; assert any('celery' in open(p).read() for p in glob.glob('/proc/[0-9]*/cmdline'))\""]
+      test: ["CMD-SHELL", "python -c \"import os, glob; skip={str(os.getpid()), str(os.getppid())}; found=False\nfor p in glob.glob('/proc/[0-9]*/cmdline'):\n  if p.split('/')[2] in skip: continue\n  try:\n    parts=open(p,'rb').read().split(b'\\x00')\n    if any(x.endswith(b'/celery') or x==b'celery' for x in parts[:3]) and b'worker' in parts: found=True; break\n  except OSError: pass\nassert found\""]
       interval: 15s
       timeout: 5s
       retries: 5

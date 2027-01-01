@@ -12,6 +12,13 @@ token.json
 gmail_token*.json
 *.pem
 *.p12
+*.key
+*.p8
+ailang_backup*.json
+ailang_backup*.sql
+ailang_report*.csv
+ailang_report*.xlsx
+backups/
 google-services.json
 android-client/app/google-services.json
 local.properties

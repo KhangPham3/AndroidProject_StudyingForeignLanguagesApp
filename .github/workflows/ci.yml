@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Check Python syntax for all portal pages
-        run: python -m py_compile app.py api_client.py theme.py pages/1_Assignments.py pages/2_Co_Grading.py pages/3_Analytics.py pages/4_Users.py
+        run: python -m py_compile app.py api_client.py theme.py pages/1_Assignments.py pages/2_Co_Grading.py pages/3_Analytics.py pages/4_Users.py pages/5_Backup_Export.py
 
   android-ci:
     name: Android Unit Tests & Debug APK
