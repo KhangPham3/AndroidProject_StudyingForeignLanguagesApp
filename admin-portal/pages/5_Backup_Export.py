@@ -6,19 +6,13 @@ import pandas as pd
 import streamlit as st
 
 from api_client import extract_api_error, require_lecturer_session, safe_api_request, safe_json
-from theme import apply_studio_theme
-
-st.set_page_config(page_title="Sao lưu & Xuất báo cáo", layout="wide")
-current_user = require_lecturer_session()
-is_admin = current_user.get("role") == "ADMIN"
-
-apply_studio_theme("Sao lưu CSDL & Xuất Báo cáo")
-
-if "backup_restore_notice" in st.session_state:
-    st.success(st.session_state.pop("backup_restore_notice"))
-
-st.session_state.setdefault("restore_uploader_version", 0)
-st.session_state.setdefault("portal_dl_store", {})
+from ui_styles import (
+    apply_portal_styles,
+    flush_toast,
+    push_toast,
+    render_page_header,
+    render_sidebar,
+)
 
 
 def _extract_filename(content_disposition: str | None, fallback: str) -> str:
@@ -32,47 +26,57 @@ def _fetch_file_on_demand(path: str, params: dict[str, Any], fallback_name: str)
     resp = safe_api_request("GET", path, params=params, timeout=60.0)
     if resp is None:
         return None, fallback_name, "Không kết nối được tới máy chủ Backend."
+    if resp.status_code == 403:
+        return None, fallback_name, "403 — Bạn không có quyền thực hiện thao tác này."
     if resp.status_code != 200:
         return None, fallback_name, f"Lỗi ({resp.status_code}): {extract_api_error(resp)}"
     filename = _extract_filename(resp.headers.get("content-disposition"), fallback_name)
     return resp.content, filename, None
 
 
-def _session_dl_slot(slot_key: str) -> tuple[bytes, str] | None:
+def _session_dl_slot(user_id: str, slot_key: str) -> tuple[bytes, str] | None:
     store = st.session_state.get("portal_dl_store", {})
-    uid = str(current_user.get("user_id", ""))
-    entry = store.get(f"{uid}:{slot_key}")
+    entry = store.get(f"{user_id}:{slot_key}")
     return entry if isinstance(entry, tuple) and len(entry) == 2 else None
 
 
-def _save_session_dl_slot(slot_key: str, data: bytes, filename: str) -> None:
+def _save_session_dl_slot(user_id: str, slot_key: str, data: bytes, filename: str) -> None:
     store = dict(st.session_state.get("portal_dl_store", {}))
-    uid = str(current_user.get("user_id", ""))
-    store[f"{uid}:{slot_key}"] = (data, filename)
+    store[f"{user_id}:{slot_key}"] = (data, filename)
     st.session_state["portal_dl_store"] = store
 
 
-# ============================================================
-# KHU VỰC 1: XUẤT BÁO CÁO (ADMIN & LECTURER)
-# ============================================================
-with st.container(border=True):
-    st.subheader("1. Xuất báo cáo học tập & chấm điểm")
-    st.caption(
-        "Không bao gồm dữ liệu nhạy cảm (`password_hash`, `fcm_token`). "
-        "File CSV có UTF-8 BOM mở chuẩn trên Excel. Nhấn tạo file để tải xuống theo yêu cầu."
+def _format_card_header(icon: str, bg: str, title: str, desc: str) -> None:
+    st.markdown(
+        f"<div class='format-card-head'>"
+        f"<div class='format-icon-badge' style='background:{bg};'>{icon}</div>"
+        f"<div><div style='font-weight:700;font-size:0.94rem;color:#0F172A;'>{title}</div>"
+        f"<div style='font-size:0.78rem;color:#64748B;'>{desc}</div></div>"
+        f"</div>",
+        unsafe_allow_html=True,
     )
 
-    c_skill, c_status = st.columns(2)
-    with c_skill:
-        skill_choice = st.selectbox(
-            "Lọc theo kỹ năng",
-            ["Tất cả", "SPEAKING", "LISTENING", "READING", "WRITING"],
+
+def _render_reports_section(user_id: str) -> None:
+    with st.container(border=True):
+        st.markdown("**Bộ lọc báo cáo**")
+        st.caption(
+            "Không chứa dữ liệu nhạy cảm (`password_hash`, `fcm_token`). "
+            "File CSV mã hóa UTF-8 BOM mở chuẩn tiếng Việt trên Excel."
         )
-    with c_status:
-        status_choice = st.selectbox(
-            "Lọc theo trạng thái bài nộp",
-            ["Tất cả", "AI_PROCESSED", "ADMIN_APPROVED", "SUBMITTED"],
-        )
+        c_skill, c_status = st.columns(2)
+        with c_skill:
+            skill_choice = st.selectbox(
+                "Lọc theo kỹ năng",
+                ["Tất cả", "SPEAKING", "LISTENING", "READING", "WRITING"],
+                key="bak_filter_skill",
+            )
+        with c_status:
+            status_choice = st.selectbox(
+                "Lọc theo trạng thái bài nộp",
+                ["Tất cả", "AI_PROCESSED", "ADMIN_APPROVED", "SUBMITTED"],
+                key="bak_filter_status",
+            )
 
     filter_params: dict[str, Any] = {}
     if skill_choice != "Tất cả":
@@ -81,92 +85,97 @@ with st.container(border=True):
         filter_params["status"] = status_choice
 
     filter_sig = f"{skill_choice}:{status_choice}"
-    b1, b2, b3 = st.columns(3)
+    st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+    b1, b2, b3 = st.columns(3, gap="medium")
 
     with b1:
-        slot = f"xlsx:{filter_sig}"
-        if st.button("Tạo Báo cáo Excel (.xlsx)", type="primary", use_container_width=True):
-            with st.spinner("Đang tạo workbook Excel..."):
-                raw, fname, err = _fetch_file_on_demand(
-                    "/admin/reports/export",
-                    {"format": "xlsx", "report_type": "all", **filter_params},
-                    "ailang_report_all.xlsx",
+        with st.container(border=True):
+            _format_card_header("📗", "#DCFCE7", "Tổng hợp Excel (.xlsx)", "Workbook 3 sheet: Tổng quan, Bài nộp & Tiến độ.")
+            slot = f"xlsx:{filter_sig}"
+            if st.button("Tạo Excel (.xlsx)", type="primary", use_container_width=True, key="btn_gen_xlsx"):
+                with st.spinner("Đang tạo workbook Excel..."):
+                    raw, fname, err = _fetch_file_on_demand(
+                        "/admin/reports/export",
+                        {"format": "xlsx", "report_type": "all", **filter_params},
+                        "ailang_report_all.xlsx",
+                    )
+                if raw is not None:
+                    _save_session_dl_slot(user_id, slot, raw, fname)
+                    st.toast(f"Đã tạo sẵn {fname}!", icon="📄")
+                else:
+                    st.error(err or "Không thể tạo file Excel.")
+            ready = _session_dl_slot(user_id, slot)
+            if ready is not None:
+                st.download_button(
+                    label=f"⬇ Tải {ready[1]}",
+                    data=ready[0],
+                    file_name=ready[1],
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key=f"dl_{slot}",
                 )
-            if raw is not None:
-                _save_session_dl_slot(slot, raw, fname)
-            else:
-                st.error(err or "Không thể tạo file Excel.")
-        ready = _session_dl_slot(slot)
-        if ready is not None:
-            st.download_button(
-                label=f"Tải {ready[1]}",
-                data=ready[0],
-                file_name=ready[1],
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-                key=f"dl_{slot}",
-            )
 
     with b2:
-        slot = f"csv_subs:{filter_sig}"
-        if st.button("Tạo CSV Bài nộp (.csv)", use_container_width=True):
-            with st.spinner("Đang tạo CSV bài nộp..."):
-                raw, fname, err = _fetch_file_on_demand(
-                    "/admin/reports/export",
-                    {"format": "csv", "report_type": "submissions", **filter_params},
-                    "ailang_report_submissions.csv",
+        with st.container(border=True):
+            _format_card_header("📄", "#EEF2FF", "Bảng điểm Bài nộp (.csv)", "Chi tiết điểm AI, GV, độ lệch & ngày nộp.")
+            slot = f"csv_subs:{filter_sig}"
+            if st.button("Tạo CSV Bài nộp", use_container_width=True, key="btn_gen_csv_subs"):
+                with st.spinner("Đang tạo CSV bài nộp..."):
+                    raw, fname, err = _fetch_file_on_demand(
+                        "/admin/reports/export",
+                        {"format": "csv", "report_type": "submissions", **filter_params},
+                        "ailang_report_submissions.csv",
+                    )
+                if raw is not None:
+                    _save_session_dl_slot(user_id, slot, raw, fname)
+                    st.toast(f"Đã tạo sẵn {fname}!", icon="📄")
+                else:
+                    st.error(err or "Không thể tạo file CSV bài nộp.")
+            ready = _session_dl_slot(user_id, slot)
+            if ready is not None:
+                st.download_button(
+                    label=f"⬇ Tải {ready[1]}",
+                    data=ready[0],
+                    file_name=ready[1],
+                    mime="text/csv",
+                    use_container_width=True,
+                    key=f"dl_{slot}",
                 )
-            if raw is not None:
-                _save_session_dl_slot(slot, raw, fname)
-            else:
-                st.error(err or "Không thể tạo file CSV bài nộp.")
-        ready = _session_dl_slot(slot)
-        if ready is not None:
-            st.download_button(
-                label=f"Tải {ready[1]}",
-                data=ready[0],
-                file_name=ready[1],
-                mime="text/csv",
-                use_container_width=True,
-                key=f"dl_{slot}",
-            )
 
     with b3:
-        slot = "csv_learners"
-        if st.button("Tạo CSV Học viên (.csv)", use_container_width=True):
-            with st.spinner("Đang tạo CSV học viên..."):
-                raw, fname, err = _fetch_file_on_demand(
-                    "/admin/reports/export",
-                    {"format": "csv", "report_type": "learners"},
-                    "ailang_report_learners.csv",
+        with st.container(border=True):
+            _format_card_header("👤", "#E0F2FE", "Tiến độ Học viên (.csv)", "Trình độ CEFR, thẻ FSRS & điểm trung bình.")
+            slot = "csv_learners"
+            if st.button("Tạo CSV Học viên", use_container_width=True, key="btn_gen_csv_learners"):
+                with st.spinner("Đang tạo CSV học viên..."):
+                    raw, fname, err = _fetch_file_on_demand(
+                        "/admin/reports/export",
+                        {"format": "csv", "report_type": "learners"},
+                        "ailang_report_learners.csv",
+                    )
+                if raw is not None:
+                    _save_session_dl_slot(user_id, slot, raw, fname)
+                    st.toast(f"Đã tạo sẵn {fname}!", icon="📄")
+                else:
+                    st.error(err or "Không thể tạo file CSV học viên.")
+            ready = _session_dl_slot(user_id, slot)
+            if ready is not None:
+                st.download_button(
+                    label=f"⬇ Tải {ready[1]}",
+                    data=ready[0],
+                    file_name=ready[1],
+                    mime="text/csv",
+                    use_container_width=True,
+                    key=f"dl_{slot}",
                 )
-            if raw is not None:
-                _save_session_dl_slot(slot, raw, fname)
-            else:
-                st.error(err or "Không thể tạo file CSV học viên.")
-        ready = _session_dl_slot(slot)
-        if ready is not None:
-            st.download_button(
-                label=f"Tải {ready[1]}",
-                data=ready[0],
-                file_name=ready[1],
-                mime="text/csv",
-                use_container_width=True,
-                key=f"dl_{slot}",
-            )
 
-# ============================================================
-# KHU VỰC 2: SAO LƯU & KHÔI PHỤC CSDL (CHỈ ADMIN)
-# ============================================================
-if is_admin:
-    st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
-    with st.container(border=True):
-        st.subheader("2. Sao lưu & Khôi phục CSDL (Chỉ ADMIN)")
-        st.caption("Sao lưu/khôi phục toàn bộ 8 bảng bằng Pure-Python SQLAlchemy — không cần cài `pg_dump`/`psql`.")
 
-        col_bak1, col_bak2 = st.columns(2)
-        with col_bak1:
-            if st.button("Tạo bản sao lưu JSON (.json)", type="primary", use_container_width=True):
+def _render_backup_section(user_id: str) -> None:
+    col_bak1, col_bak2 = st.columns(2, gap="medium")
+    with col_bak1:
+        with st.container(border=True):
+            _format_card_header("🗂️", "#EEF2FF", "Sao lưu JSON (.json)", "Toàn bộ 8 bảng — dùng để khôi phục 1-click.")
+            if st.button("Tạo bản sao lưu JSON", type="primary", use_container_width=True, key="btn_gen_bak_json"):
                 with st.spinner("Đang sao lưu 8 bảng ra JSON..."):
                     raw, fname, err = _fetch_file_on_demand(
                         "/admin/backup/download",
@@ -174,13 +183,14 @@ if is_admin:
                         "ailang_backup.json",
                     )
                 if raw is not None:
-                    _save_session_dl_slot("bak_json", raw, fname)
+                    _save_session_dl_slot(user_id, "bak_json", raw, fname)
+                    st.toast(f"Đã tạo bản sao lưu {fname}!", icon="💾")
                 else:
                     st.error(err or "Không thể tạo file backup JSON.")
-            ready = _session_dl_slot("bak_json")
+            ready = _session_dl_slot(user_id, "bak_json")
             if ready is not None:
                 st.download_button(
-                    label=f"Tải {ready[1]}",
+                    label=f"⬇ Tải {ready[1]}",
                     data=ready[0],
                     file_name=ready[1],
                     mime="application/json",
@@ -188,8 +198,10 @@ if is_admin:
                     key="dl_bak_json",
                 )
 
-        with col_bak2:
-            if st.button("Tạo bản sao lưu SQL (.sql)", use_container_width=True):
+    with col_bak2:
+        with st.container(border=True):
+            _format_card_header("🛢️", "#FEF3C7", "Sao lưu SQL (.sql)", "Script INSERT chuẩn PostgreSQL/psql.")
+            if st.button("Tạo bản sao lưu SQL", use_container_width=True, key="btn_gen_bak_sql"):
                 with st.spinner("Đang sao lưu 8 bảng ra SQL..."):
                     raw, fname, err = _fetch_file_on_demand(
                         "/admin/backup/download",
@@ -197,13 +209,14 @@ if is_admin:
                         "ailang_backup.sql",
                     )
                 if raw is not None:
-                    _save_session_dl_slot("bak_sql", raw, fname)
+                    _save_session_dl_slot(user_id, "bak_sql", raw, fname)
+                    st.toast(f"Đã tạo bản sao lưu {fname}!", icon="💾")
                 else:
                     st.error(err or "Không thể tạo file backup SQL.")
-            ready = _session_dl_slot("bak_sql")
+            ready = _session_dl_slot(user_id, "bak_sql")
             if ready is not None:
                 st.download_button(
-                    label=f"Tải {ready[1]}",
+                    label=f"⬇ Tải {ready[1]}",
                     data=ready[0],
                     file_name=ready[1],
                     mime="application/sql",
@@ -211,8 +224,9 @@ if is_admin:
                     key="dl_bak_sql",
                 )
 
-        st.divider()
-        st.markdown("**Khôi phục CSDL từ file Backup `.json`**")
+    st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        _format_card_header("♻️", "#FEE2E2", "Khôi phục CSDL từ file Backup .json", "Thực thi an toàn trong 1 transaction — tự rollback nếu có lỗi.")
         uploader_key = f"restore_json_uploader_{st.session_state['restore_uploader_version']}"
         uploaded = st.file_uploader(
             "Chọn file sao lưu (.json)",
@@ -260,6 +274,7 @@ if is_admin:
             type="primary",
             disabled=not (preview_valid and confirm_restore and raw_upload_bytes is not None),
             use_container_width=True,
+            key="btn_restore_db",
         ):
             with st.spinner("Đang khôi phục CSDL trong 1 transaction..."):
                 resp = safe_api_request(
@@ -269,16 +284,63 @@ if is_admin:
                     timeout=60.0,
                 )
             if resp is not None and resp.status_code == 200:
-                res_data = safe_json(resp, default={}) or {}
-                counts_summary = ", ".join(
-                    f"{tbl}: {cnt}" for tbl, cnt in res_data.get("restored_counts", {}).items()
+                res_data = safe_json(resp, default={})
+                if not isinstance(res_data, dict):
+                    res_data = {}
+                restored_counts = res_data.get("restored_counts")
+                counts_summary = (
+                    ", ".join(f"{tbl}: {cnt}" for tbl, cnt in restored_counts.items())
+                    if isinstance(restored_counts, dict)
+                    else ""
                 )
                 st.session_state["portal_dl_store"] = {}
                 st.session_state["confirm_restore_checkbox"] = False
                 st.session_state["restore_uploader_version"] += 1
-                st.session_state["backup_restore_notice"] = (
-                    f"Khôi phục thành công {res_data.get('total_records', 0)} bản ghi ({counts_summary})."
-                )
+                notice = f"Khôi phục thành công {res_data.get('total_records', 0)} bản ghi"
+                if counts_summary:
+                    notice = f"{notice} ({counts_summary})."
+                else:
+                    notice = f"{notice}."
+                st.session_state["backup_restore_notice"] = notice
+                push_toast("Khôi phục CSDL thành công!", icon="✅")
                 st.rerun()
+            elif resp is not None and resp.status_code == 403:
+                st.error("403 — Chỉ tài khoản ADMIN mới được phép khôi phục CSDL.")
             elif resp is not None:
                 st.error(f"Khôi phục thất bại ({resp.status_code}): {extract_api_error(resp)}")
+
+
+def render_page(is_online: bool = True, health_label: str = "") -> None:
+    current_user = require_lecturer_session()
+    is_admin = current_user.get("role") == "ADMIN"
+    user_id = str(current_user.get("user_id", ""))
+
+    render_page_header(
+        "Backup & Export - Sao lưu & Báo cáo",
+        subtitle="Xuất bảng điểm Excel/CSV chuẩn UTF-8 BOM và sao lưu/khôi phục an toàn 8 bảng PostgreSQL.",
+        badge=f"Backend {'Online' if is_online else 'Offline'}",
+        badge_online=is_online,
+    )
+    flush_toast()
+
+    if "backup_restore_notice" in st.session_state:
+        st.success(st.session_state.pop("backup_restore_notice"))
+
+    st.session_state.setdefault("restore_uploader_version", 0)
+    st.session_state.setdefault("portal_dl_store", {})
+
+    if is_admin:
+        tab_reports, tab_backup = st.tabs(["Xuất báo cáo Excel / CSV", "Sao lưu & Khôi phục CSDL (ADMIN)"])
+        with tab_reports:
+            _render_reports_section(user_id)
+        with tab_backup:
+            _render_backup_section(user_id)
+    else:
+        _render_reports_section(user_id)
+
+
+if __name__ == "__main__":
+    st.set_page_config(page_title="Backup & Export - Sao lưu & Báo cáo", page_icon="💾", layout="wide")
+    apply_portal_styles()
+    _online, _label = render_sidebar(active_page="backup_export")
+    render_page(_online, _label)
