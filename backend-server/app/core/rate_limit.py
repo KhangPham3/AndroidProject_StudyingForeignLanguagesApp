@@ -66,7 +66,7 @@ def _check_redis(key: str, limit: int, window_seconds: int) -> bool | None:
         return None
     try:
         count = client.incr(key)
-        if count == 1:
+        if count == 1 or client.ttl(key) == -1:
             client.expire(key, window_seconds)
         return count <= limit
     except Exception as exc:

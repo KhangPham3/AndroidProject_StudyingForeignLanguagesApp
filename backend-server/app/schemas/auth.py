@@ -44,6 +44,22 @@ class RegisterRequest(BaseModel):
     target_level: str = Field(default="B2", max_length=100)
     learning_goal: str | None = Field(default=None, max_length=255)
 
+    @field_validator("full_name")
+    @classmethod
+    def validate_register_full_name(cls, value: str) -> str:
+        normalized = capitalize_each_word(value)
+        if not normalized:
+            raise ValueError("Họ và tên không được để trống.")
+        return normalized
+
+    @field_validator("current_level")
+    @classmethod
+    def validate_register_cefr_level(cls, value: str) -> str:
+        normalized = (value or "A1").strip().upper()
+        if normalized not in ("A1", "A2", "B1", "B2", "C1", "C2"):
+            raise ValueError("current_level phải thuộc tập CEFR: A1, A2, B1, B2, C1, C2.")
+        return normalized
+
     @field_validator("password")
     @classmethod
     def validate_password_utf8_bytes(cls, value: str) -> str:
@@ -79,6 +95,16 @@ class UserProfileUpdateRequest(BaseModel):
     target_levels: list[str] | None = None
     learning_goal: str | None = Field(default=None, max_length=255)
     learning_goals: list[str] | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_profile_full_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = capitalize_each_word(value)
+        if len(normalized) < 2:
+            raise ValueError("Họ và tên phải có ít nhất 2 ký tự.")
+        return normalized
 
 
 class UserOut(BaseModel):
@@ -177,6 +203,22 @@ class UserAdminCreateRequest(BaseModel):
     gender: str | None = Field(default=None, max_length=20)
     is_active: bool = True
 
+    @field_validator("full_name")
+    @classmethod
+    def validate_register_full_name(cls, value: str) -> str:
+        normalized = capitalize_each_word(value)
+        if not normalized:
+            raise ValueError("Họ và tên không được để trống.")
+        return normalized
+
+    @field_validator("current_level")
+    @classmethod
+    def validate_register_cefr_level(cls, value: str) -> str:
+        normalized = (value or "A1").strip().upper()
+        if normalized not in ("A1", "A2", "B1", "B2", "C1", "C2"):
+            raise ValueError("current_level phải thuộc tập CEFR: A1, A2, B1, B2, C1, C2.")
+        return normalized
+
     @field_validator("password")
     @classmethod
     def validate_admin_create_password_utf8_bytes(cls, value: str) -> str:
@@ -211,6 +253,22 @@ class UserAdminUpdateRequest(BaseModel):
     current_level: str | None = Field(default=None, max_length=50)
     birth_date: date | None = None
     gender: str | None = Field(default=None, max_length=20)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_register_full_name(cls, value: str) -> str:
+        normalized = capitalize_each_word(value)
+        if not normalized:
+            raise ValueError("Họ và tên không được để trống.")
+        return normalized
+
+    @field_validator("current_level")
+    @classmethod
+    def validate_register_cefr_level(cls, value: str) -> str:
+        normalized = (value or "A1").strip().upper()
+        if normalized not in ("A1", "A2", "B1", "B2", "C1", "C2"):
+            raise ValueError("current_level phải thuộc tập CEFR: A1, A2, B1, B2, C1, C2.")
+        return normalized
 
     @field_validator("password")
     @classmethod

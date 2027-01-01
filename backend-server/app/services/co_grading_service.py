@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -25,8 +26,17 @@ async def approve_submission(
     if submission is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
-    ai_score = submission.ai_score if submission.ai_score is not None else lecturer_score
-    agreement = round(abs(float(ai_score) - float(lecturer_score)), 2)
+    if submission.assignment_id == PLACEMENT_ASSIGNMENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể duyệt bài kiểm tra trình độ tại hàng đợi bài tập.",
+        )
+
+    agreement = (
+        round(abs(float(submission.ai_score) - float(lecturer_score)), 2)
+        if submission.ai_score is not None
+        else None
+    )
 
     submission.lecturer_score = lecturer_score
     submission.lecturer_feedback = lecturer_feedback
@@ -47,10 +57,11 @@ async def approve_submission(
     )
     assignment = assign_res.scalar_one_or_none()
     if student and assignment:
-        send_grade_approved_notification(
-            fcm_token=student.fcm_token,
-            assignment_title=assignment.title,
-            final_score=lecturer_score,
+        await asyncio.to_thread(
+            send_grade_approved_notification,
+            student.fcm_token,
+            assignment.title,
+            lecturer_score,
         )
 
     return submission

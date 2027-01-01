@@ -19,8 +19,8 @@ async def get_current_user(
     """Authenticate Bearer JWT and load active user."""
     try:
         payload = decode_access_token(credentials.credentials)
-        user_id = uuid.UUID(payload["sub"])
-    except (ValueError, KeyError) as exc:
+        user_id = uuid.UUID(str(payload["sub"]))
+    except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired credentials",

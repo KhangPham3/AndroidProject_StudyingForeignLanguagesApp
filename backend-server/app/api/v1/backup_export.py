@@ -58,6 +58,10 @@ async def download_backup(
     )
 
 
+def _reject_json_constant(token: str) -> None:
+    raise ValueError(f"Giá trị số JSON không hợp lệ: {token}")
+
+
 @router.post("/backup/restore")
 async def restore_backup(
     file: UploadFile = File(...),
@@ -77,8 +81,8 @@ async def restore_backup(
             detail="File sao lưu trống.",
         )
     try:
-        payload = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        payload = json.loads(raw_bytes.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File backup JSON không hợp lệ: {exc}",

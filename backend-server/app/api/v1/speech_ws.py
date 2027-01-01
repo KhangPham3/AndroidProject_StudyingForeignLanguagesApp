@@ -37,8 +37,8 @@ async def _authenticate_ws_user(websocket: WebSocket, token: str, db: AsyncSessi
     """Validate JWT query token and return active User or close WebSocket."""
     try:
         payload = decode_access_token(token)
-        user_id = uuid.UUID(payload["sub"])
-    except (ValueError, KeyError):
+        user_id = uuid.UUID(str(payload["sub"]))
+    except (ValueError, KeyError, TypeError):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return None
 
@@ -92,13 +92,20 @@ async def _stream_pcm_until_end(
 
             if message.get("bytes") is not None:
                 chunk = message["bytes"]
-                if len(audio_buffer) + len(chunk) <= MAX_PCM_BUFFER_BYTES:
-                    audio_buffer.extend(chunk)
+                remaining = MAX_PCM_BUFFER_BYTES - len(audio_buffer)
+                if remaining <= 0:
+                    break
+                if len(chunk) > remaining:
+                    chunk = chunk[:remaining]
+                audio_buffer.extend(chunk)
                 # Fast non-blocking energy/mock partial check
                 partial = assessor.process_chunk(chunk, expected_text, stream_state)
                 if partial is not None and partial != last_partial:
                     last_partial = partial
-                    await websocket.send_json({"type": "partial", "text": partial})
+                    try:
+                        await websocket.send_json({"type": "partial", "text": partial})
+                    except (WebSocketDisconnect, RuntimeError):
+                        return None
 
                 await _flush_partial_if_done()
                 if partial_task is None:
@@ -107,6 +114,8 @@ async def _stream_pcm_until_end(
                         partial_task = asyncio.create_task(
                             asyncio.to_thread(assessor.transcribe_partial, snapshot)
                         )
+                if len(audio_buffer) >= MAX_PCM_BUFFER_BYTES:
+                    break
 
             elif message.get("text") is not None:
                 try:

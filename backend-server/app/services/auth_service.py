@@ -1,8 +1,11 @@
+import asyncio
 import json
 import logging
+import math
 import secrets
 import threading
 import time
+import weakref
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -18,6 +21,7 @@ logger = logging.getLogger(__name__)
 OTP_TTL_SECONDS = 300
 COOLDOWN_TTL_SECONDS = 30
 MAX_OTP_ATTEMPTS = 5
+_REDIS_RETRY_INTERVAL_SECONDS = 30.0
 
 
 class _InMemoryRedisFallback:
@@ -64,14 +68,34 @@ class _InMemoryRedisFallback:
             entry = self._store.get(key)
             if entry is None:
                 return -2
-            remaining = int(entry[1] - time.monotonic())
-            return remaining if remaining > 0 else 0
+            remaining = entry[1] - time.monotonic()
+            if remaining <= 0:
+                del self._store[key]
+                return -2
+            return max(1, math.ceil(remaining))
 
 
 _redis_override: Any = None
 _redis_client: Any = None
-_redis_init_attempted = False
+_last_redis_retry_at: float = 0.0
+_redis_init_lock = threading.Lock()
 _fallback_store = _InMemoryRedisFallback()
+_loop_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_email_otp_lock(norm_email: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    bucket = _loop_locks.get(loop)
+    if bucket is None:
+        bucket = {}
+        _loop_locks[loop] = bucket
+    lock = bucket.get(norm_email)
+    if lock is None:
+        lock = asyncio.Lock()
+        bucket[norm_email] = lock
+    return lock
 
 
 def set_otp_redis_override(client: Any) -> None:
@@ -87,31 +111,50 @@ def clear_otp_redis_override() -> None:
 
 
 def get_otp_redis() -> Any:
-    """Return Redis client for OTP storage, falling back cleanly if Redis is unreachable."""
-    global _redis_client, _redis_init_attempted
+    """Return Redis client for OTP storage, retrying periodically and falling back cleanly."""
+    global _redis_client, _last_redis_retry_at
     if _redis_override is not None:
         return _redis_override
     if _redis_client is not None:
         return _redis_client
-    if not _redis_init_attempted:
-        _redis_init_attempted = True
-        try:
-            import redis
-
-            settings = get_settings()
-            client = redis.from_url(
-                settings.REDIS_URL,
-                decode_responses=True,
-                socket_connect_timeout=1.0,
-                socket_timeout=1.0,
-            )
-            client.ping()
-            _redis_client = client
+    now = time.monotonic()
+    with _redis_init_lock:
+        if _redis_client is not None:
             return _redis_client
-        except Exception as exc:
-            logger.warning("Redis OTP store unavailable (%s); falling back to in-memory store.", exc)
-            _redis_client = None
+        if _last_redis_retry_at == 0.0 or (now - _last_redis_retry_at) >= _REDIS_RETRY_INTERVAL_SECONDS:
+            _last_redis_retry_at = now
+            try:
+                import redis
+
+                settings = get_settings()
+                client = redis.from_url(
+                    settings.REDIS_URL,
+                    decode_responses=True,
+                    socket_connect_timeout=1.0,
+                    socket_timeout=1.0,
+                )
+                client.ping()
+                _redis_client = client
+                return _redis_client
+            except Exception as exc:
+                logger.warning("Redis OTP store unavailable (%s); falling back to in-memory store.", exc)
+                _redis_client = None
     return _fallback_store
+
+
+def _safe_redis_call(op_name: str, fn):
+    """Execute a Redis OTP operation, resetting the client and falling back on connection loss."""
+    global _redis_client
+    store = get_otp_redis()
+    try:
+        return fn(store)
+    except Exception as exc:
+        if _redis_override is not None:
+            raise
+        logger.warning("Redis OTP %s failed (%s); falling back to in-memory store.", op_name, type(exc).__name__)
+        with _redis_init_lock:
+            _redis_client = None
+        return fn(_fallback_store)
 
 
 async def request_password_reset(db: AsyncSession, email: str) -> tuple[str, str]:
@@ -133,10 +176,11 @@ async def request_password_reset(db: AsyncSession, email: str) -> tuple[str, str
             detail="Tài khoản gắn với email này đã bị vô hiệu hóa.",
         )
 
-    r = get_otp_redis()
     cooldown_key = f"pwd_reset_cooldown:{norm_email}"
-
-    acquired = r.set(cooldown_key, "1", ex=COOLDOWN_TTL_SECONDS, nx=True)
+    acquired = _safe_redis_call(
+        "set_cooldown",
+        lambda r: r.set(cooldown_key, "1", ex=COOLDOWN_TTL_SECONDS, nx=True),
+    )
     if not acquired:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -146,17 +190,12 @@ async def request_password_reset(db: AsyncSession, email: str) -> tuple[str, str
     otp = f"{secrets.randbelow(1000000):06d}"
     otp_key = f"pwd_reset:{norm_email}"
     payload = json.dumps({"otp": otp, "attempts": 0})
-    r.setex(otp_key, OTP_TTL_SECONDS, payload)
+    _safe_redis_call("setex_otp", lambda r: r.setex(otp_key, OTP_TTL_SECONDS, payload))
     return otp, norm_email
 
 
-async def verify_reset_otp(email: str, otp: str) -> None:
-    """Validate 6-digit OTP in Redis without consuming it so step 3 can reset the password."""
-    norm_email = email.strip().lower()
-    r = get_otp_redis()
-    otp_key = f"pwd_reset:{norm_email}"
-
-    raw = r.get(otp_key)
+def _check_and_update_otp_locked(otp_key: str, candidate_otp: str, mark_verified: bool) -> None:
+    raw = _safe_redis_call("get_otp", lambda r: r.get(otp_key))
     if not raw:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -168,34 +207,54 @@ async def verify_reset_otp(email: str, otp: str) -> None:
         stored_otp = str(data.get("otp", ""))
         attempts = int(data.get("attempts", 0))
     except Exception:
-        r.delete(otp_key)
+        _safe_redis_call("delete_corrupt_otp", lambda r: r.delete(otp_key))
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mã OTP không hợp lệ. Vui lòng yêu cầu mã mới.",
         )
 
-    remaining_ttl = r.ttl(otp_key)
-    ttl_to_keep = remaining_ttl if isinstance(remaining_ttl, int) and remaining_ttl > 0 else OTP_TTL_SECONDS
+    remaining_ttl = _safe_redis_call("ttl_otp", lambda r: r.ttl(otp_key))
+    if not isinstance(remaining_ttl, int) or remaining_ttl <= 0:
+        _safe_redis_call("delete_expired_otp", lambda r: r.delete(otp_key))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mã OTP không tồn tại hoặc đã hết hạn. Vui lòng yêu cầu mã mới.",
+        )
 
-    if not secrets.compare_digest(stored_otp, otp.strip()):
+    if not secrets.compare_digest(stored_otp, candidate_otp.strip()):
         attempts += 1
         if attempts >= MAX_OTP_ATTEMPTS:
-            r.delete(otp_key)
+            _safe_redis_call("delete_max_attempts", lambda r: r.delete(otp_key))
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Bạn đã nhập sai mã OTP quá số lần cho phép (5 lần). Vui lòng yêu cầu mã mới.",
             )
-        r.setex(otp_key, ttl_to_keep, json.dumps({"otp": stored_otp, "attempts": attempts}))
+        _safe_redis_call(
+            "update_attempts",
+            lambda r: r.setex(otp_key, remaining_ttl, json.dumps({"otp": stored_otp, "attempts": attempts})),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Mã OTP không chính xác. Bạn còn {MAX_OTP_ATTEMPTS - attempts} lần thử.",
         )
 
-    r.setex(
-        otp_key,
-        ttl_to_keep,
-        json.dumps({"otp": stored_otp, "attempts": attempts, "verified": True}),
-    )
+    if mark_verified:
+        _safe_redis_call(
+            "mark_verified",
+            lambda r: r.setex(
+                otp_key,
+                remaining_ttl,
+                json.dumps({"otp": stored_otp, "attempts": attempts, "verified": True}),
+            ),
+        )
+
+
+async def verify_reset_otp(email: str, otp: str) -> None:
+    """Atomically validate 6-digit OTP in Redis without consuming it so step 3 can reset the password."""
+    norm_email = email.strip().lower()
+    otp_key = f"pwd_reset:{norm_email}"
+    async with _get_email_otp_lock(norm_email):
+        _check_and_update_otp_locked(otp_key, otp, mark_verified=True)
 
 
 async def reset_password_with_otp(
@@ -204,59 +263,27 @@ async def reset_password_with_otp(
     otp: str,
     new_password: str,
 ) -> None:
-    """Validate OTP in Redis, enforce max 5 wrong attempts, and update Bcrypt password_hash."""
+    """Atomically validate OTP in Redis, enforce max 5 wrong attempts, and update Bcrypt password_hash."""
     norm_email = email.strip().lower()
-    r = get_otp_redis()
     otp_key = f"pwd_reset:{norm_email}"
 
-    raw = r.get(otp_key)
-    if not raw:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Mã OTP không tồn tại hoặc đã hết hạn. Vui lòng yêu cầu mã mới.",
-        )
+    async with _get_email_otp_lock(norm_email):
+        _check_and_update_otp_locked(otp_key, otp, mark_verified=False)
 
-    try:
-        data = json.loads(raw)
-        stored_otp = str(data.get("otp", ""))
-        attempts = int(data.get("attempts", 0))
-    except Exception:
-        r.delete(otp_key)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Mã OTP không hợp lệ. Vui lòng yêu cầu mã mới.",
+        res = await db.execute(
+            select(User).where(
+                func.lower(User.email) == norm_email,
+                User.is_active.is_(True),
+            )
         )
-
-    if not secrets.compare_digest(stored_otp, otp.strip()):
-        attempts += 1
-        if attempts >= MAX_OTP_ATTEMPTS:
-            r.delete(otp_key)
+        user = res.scalar_one_or_none()
+        if user is None:
+            _safe_redis_call("delete_missing_user", lambda r: r.delete(otp_key))
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Bạn đã nhập sai mã OTP quá số lần cho phép (5 lần). Vui lòng yêu cầu mã mới.",
+                detail="Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.",
             )
-        remaining_ttl = r.ttl(otp_key)
-        ttl_to_keep = remaining_ttl if isinstance(remaining_ttl, int) and remaining_ttl > 0 else OTP_TTL_SECONDS
-        r.setex(otp_key, ttl_to_keep, json.dumps({"otp": stored_otp, "attempts": attempts}))
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Mã OTP không chính xác. Bạn còn {MAX_OTP_ATTEMPTS - attempts} lần thử.",
-        )
 
-    res = await db.execute(
-        select(User).where(
-            func.lower(User.email) == norm_email,
-            User.is_active.is_(True),
-        )
-    )
-    user = res.scalar_one_or_none()
-    if user is None:
-        r.delete(otp_key)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.",
-        )
-
-    user.password_hash = hash_password(new_password)
-    await db.commit()
-    r.delete(otp_key)
+        user.password_hash = hash_password(new_password)
+        await db.commit()
+        _safe_redis_call("delete_consumed_otp", lambda r: r.delete(otp_key))

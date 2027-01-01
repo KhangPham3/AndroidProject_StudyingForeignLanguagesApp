@@ -1,5 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -63,7 +64,16 @@ async def register_learner(payload: RegisterRequest, db: AsyncSession = Depends(
     learning_goals_list = parse_csv_codes(payload.learning_goal)
     learning_goal_str = ",".join(learning_goals_list) if learning_goals_list else None
 
-    computed_age = compute_age_from_birth_date(payload.birth_date) if payload.birth_date else payload.age
+    computed_age = None
+    if payload.birth_date is not None:
+        computed_age = compute_age_from_birth_date(payload.birth_date)
+        if computed_age is None or computed_age < 6 or computed_age > 120:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Ngày sinh không hợp lệ (tuổi từ 6 đến 120)",
+            )
+    elif payload.age is not None:
+        computed_age = payload.age
 
     user = User(
         username=username,
@@ -81,7 +91,14 @@ async def register_learner(payload: RegisterRequest, db: AsyncSession = Depends(
         is_active=True,
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tên đăng nhập hoặc email đã tồn tại",
+        )
     await db.refresh(user)
     return user
 
@@ -122,7 +139,11 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     )
 
 
-@router.post("/auth/forgot-password", response_model=MessageResponse)
+@router.post(
+    "/auth/forgot-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit("auth_forgot_password", limit=10, window_seconds=60))],
+)
 async def forgot_password(
     payload: ForgotPasswordRequest,
     background_tasks: BackgroundTasks,
@@ -136,14 +157,22 @@ async def forgot_password(
     )
 
 
-@router.post("/auth/verify-otp", response_model=MessageResponse)
+@router.post(
+    "/auth/verify-otp",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit("auth_verify_otp", limit=15, window_seconds=60))],
+)
 async def verify_otp(payload: VerifyOtpRequest) -> MessageResponse:
     """Verify 6-digit reset OTP in Redis without deleting it so step 3 can set the new password."""
     await verify_reset_otp(email=str(payload.email), otp=payload.otp)
     return MessageResponse(message="Xác thực mã OTP thành công. Vui lòng nhập mật khẩu mới.")
 
 
-@router.post("/auth/reset-password", response_model=MessageResponse)
+@router.post(
+    "/auth/reset-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit("auth_reset_password", limit=10, window_seconds=60))],
+)
 async def reset_password(
     payload: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db),

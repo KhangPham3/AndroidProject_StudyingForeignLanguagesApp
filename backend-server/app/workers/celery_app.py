@@ -18,4 +18,6 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     task_always_eager=settings.CELERY_TASK_ALWAYS_EAGER,
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
 )

@@ -58,6 +58,12 @@ async def create_submission(
                 message="Submission already recorded",
             )
 
+    if payload.assignment_id == PLACEMENT_ASSIGNMENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng làm bài kiểm tra trình độ qua mục Kiểm tra.",
+        )
+
     assign_res = await db.execute(
         select(Assignment).where(Assignment.assignment_id == payload.assignment_id)
     )

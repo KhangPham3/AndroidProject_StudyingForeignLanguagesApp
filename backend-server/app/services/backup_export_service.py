@@ -6,6 +6,8 @@ import csv
 import enum
 import io
 import json
+import logging
+import math
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -135,6 +137,13 @@ def _sql_literal(col_name: str, val: Any) -> str:
     return f"'{escaped}'"
 
 
+def _sanitize_spreadsheet_cell(value: Any) -> Any:
+    """Neutralize Excel/CSV formula injection (CWE-1236) for user-controlled text."""
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
+    return value
+
+
 def _coerce_value(table_name: str, col_name: str, column: Any, raw_val: Any) -> Any:
     if raw_val is None:
         return None
@@ -142,6 +151,19 @@ def _coerce_value(table_name: str, col_name: str, column: Any, raw_val: Any) -> 
     enum_cls = ENUM_PARSERS.get((table_name, col_name))
     if enum_cls is not None:
         return enum_cls(raw_val)
+
+    if col_name == "fsrs_weights":
+        if not isinstance(raw_val, list) or not all(
+            isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+            for x in raw_val
+        ):
+            raise ValueError(f"Cột JSONB '{table_name}.{col_name}' phải là danh sách số hữu hạn.")
+        return [float(x) for x in raw_val]
+
+    if col_name in ("reference_answers", "ai_feedback"):
+        if not isinstance(raw_val, dict):
+            raise ValueError(f"Cột JSONB '{table_name}.{col_name}' phải là JSON object.")
+        return raw_val
 
     col_type = column.type
     if isinstance(col_type, Uuid):
@@ -152,7 +174,7 @@ def _coerce_value(table_name: str, col_name: str, column: Any, raw_val: Any) -> 
             dt = dt.replace(tzinfo=timezone.utc)
         return dt
     if isinstance(col_type, Date):
-        return date.fromisoformat(str(raw_val)[:10])
+        return date.fromisoformat(str(raw_val).strip())
     if isinstance(col_type, Boolean):
         if isinstance(raw_val, bool):
             return raw_val
@@ -166,7 +188,10 @@ def _coerce_value(table_name: str, col_name: str, column: Any, raw_val: Any) -> 
     if isinstance(col_type, Float):
         if isinstance(raw_val, bool):
             raise ValueError(f"Giá trị float không hợp lệ tại {table_name}.{col_name}: {raw_val!r}")
-        return float(raw_val)
+        val = float(raw_val)
+        if not math.isfinite(val):
+            raise ValueError(f"Giá trị float không hữu hạn tại {table_name}.{col_name}.")
+        return val
     return raw_val
 
 
@@ -303,9 +328,10 @@ async def restore_database_json(db: AsyncSession, payload: Any) -> dict[str, Any
         await db.commit()
     except Exception as exc:
         await db.rollback()
+        logging.getLogger(__name__).exception("Database restore failed and rolled back: %s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Khôi phục thất bại, đã hoàn tác toàn bộ thay đổi: {exc}",
+            detail="Dữ liệu sao lưu không hợp lệ hoặc vi phạm ràng buộc dữ liệu. Đã hoàn tác toàn bộ thay đổi.",
         ) from exc
 
     return {
@@ -474,7 +500,7 @@ def _style_sheet(ws: Any, headers: list[str], rows: list[list[Any]]) -> None:
         cell.alignment = header_align
 
     for row in rows:
-        ws.append(row)
+        ws.append([_sanitize_spreadsheet_cell(cell_val) for cell_val in row])
 
     ws.freeze_panes = "A2"
     for col_idx, header in enumerate(headers, start=1):
@@ -497,11 +523,13 @@ async def export_report_csv(
     writer = csv.writer(buf)
     if report_type == "learners":
         writer.writerow(LEARNERS_HEADERS)
-        writer.writerows(await _build_learners_rows(db))
+        for row in await _build_learners_rows(db):
+            writer.writerow([_sanitize_spreadsheet_cell(c) for c in row])
     else:
         sub_rows, _ = await _build_submissions_rows(db, skill_type=skill_type, status_filter=status_filter)
         writer.writerow(SUBMISSIONS_HEADERS)
-        writer.writerows(sub_rows)
+        for row in sub_rows:
+            writer.writerow([_sanitize_spreadsheet_cell(c) for c in row])
     return buf.getvalue().encode("utf-8-sig")
 
 

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import logging
 import time
+import weakref
 from email.header import Header
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -16,9 +17,20 @@ logger = logging.getLogger(__name__)
 GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
-_token_lock = asyncio.Lock()
+_token_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _cached_access_token: str | None = None
 _cached_expires_at: float = 0.0
+
+
+def _get_token_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _token_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _token_locks[loop] = lock
+    return lock
 
 
 def reset_email_token_cache() -> None:
@@ -96,7 +108,7 @@ async def _fetch_access_token(
     force_refresh: bool = False,
 ) -> str:
     global _cached_access_token, _cached_expires_at
-    async with _token_lock:
+    async with _get_token_lock():
         if not force_refresh and _cached_access_token and time.monotonic() < (_cached_expires_at - 60.0):
             return _cached_access_token
 

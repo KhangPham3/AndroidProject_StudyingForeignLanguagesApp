@@ -1,5 +1,6 @@
 import logging
 import re
+import threading
 from typing import Any
 
 from rapidfuzz import fuzz
@@ -13,7 +14,13 @@ logger = logging.getLogger(__name__)
 
 def _grade_gap_fill_rapidfuzz(student_answer: str, reference_answers: dict[str, Any]) -> NLPGradingResult:
     """Grade Listening/Reading gap-fill answers using RapidFuzz (Levenshtein >= 90%)."""
-    expected_list: list[str] = reference_answers.get("accepted_answers") or []
+    raw_expected = reference_answers.get("accepted_answers")
+    if isinstance(raw_expected, str):
+        expected_list: list[str] = [raw_expected] if raw_expected.strip() else []
+    elif isinstance(raw_expected, list):
+        expected_list = [str(x) for x in raw_expected if str(x).strip()]
+    else:
+        expected_list = []
     if not expected_list and reference_answers.get("expected_text"):
         expected_list = [str(reference_answers["expected_text"])]
 
@@ -77,8 +84,14 @@ def compute_calibrated_writing_score(
 
     unique_ratio = len(set(tokens)) / word_count
 
-    min_words = int(reference_answers.get("min_words", 60))
-    max_words = int(reference_answers.get("max_words", 200))
+    try:
+        min_words = max(1, int(reference_answers.get("min_words", 60)))
+    except (TypeError, ValueError):
+        min_words = 60
+    try:
+        max_words = max(min_words, int(reference_answers.get("max_words", 200)))
+    except (TypeError, ValueError):
+        max_words = max(min_words, 200)
     if word_count < min_words:
         length_score = max(20.0, (word_count / max(1, min_words)) * 85.0)
     elif word_count <= max_words:
@@ -180,6 +193,7 @@ class RealNLPGrader(INLPGrader):
         self._deberta_tokenizer = None
         self._deberta_model = None
         self._settings = get_settings()
+        self._lock = threading.Lock()
 
     def load(self) -> None:
         from sentence_transformers import SentenceTransformer  # type: ignore
@@ -220,35 +234,36 @@ class RealNLPGrader(INLPGrader):
             if self._lang_tool is None or self._embedder is None:
                 raise RuntimeError("NLP models not loaded.")
 
-            matches = self._lang_tool.check(student_answer)
-            grammar_issues = [
-                {
-                    "message": m.message,
-                    "offset": int(m.offset),
-                    "length": int(getattr(m, "errorLength", getattr(m, "error_length", 0))),
-                    "replacements": list(m.replacements[:3]),
-                }
-                for m in matches
-            ]
+            with self._lock:
+                matches = self._lang_tool.check(student_answer)
+                grammar_issues = [
+                    {
+                        "message": m.message,
+                        "offset": int(m.offset),
+                        "length": int(getattr(m, "errorLength", getattr(m, "error_length", 0))),
+                        "replacements": list(m.replacements[:3]),
+                    }
+                    for m in matches
+                ]
 
-            prompt_ref = str(reference_answers.get("sample_essay") or reference_answers.get("topic") or "")
-            semantic_sim = 0.78
-            if prompt_ref:
-                with torch.no_grad():
-                    embs = self._embedder.encode([student_answer, prompt_ref], normalize_embeddings=True)
-                semantic_sim = float(np.dot(embs[0], embs[1]))
+                prompt_ref = str(reference_answers.get("sample_essay") or reference_answers.get("topic") or "")
+                semantic_sim = 0.78
+                if prompt_ref:
+                    with torch.no_grad():
+                        embs = self._embedder.encode([student_answer, prompt_ref], normalize_embeddings=True)
+                    semantic_sim = float(np.dot(embs[0], embs[1]))
 
-            aes_norm: float | None = None
-            if self._deberta_model is not None and self._deberta_tokenizer is not None:
-                enc = self._deberta_tokenizer(
-                    student_answer,
-                    truncation=True,
-                    max_length=512,
-                    return_tensors="pt",
-                )
-                with torch.no_grad():
-                    raw_logit = float(self._deberta_model(**{k: v.to(self._settings.AI_DEVICE) for k, v in enc.items()}).logits.squeeze().item())
-                aes_norm = 100.0 / (1.0 + float(np.exp(-raw_logit)))
+                aes_norm: float | None = None
+                if self._deberta_model is not None and self._deberta_tokenizer is not None:
+                    enc = self._deberta_tokenizer(
+                        student_answer,
+                        truncation=True,
+                        max_length=512,
+                        return_tensors="pt",
+                    )
+                    with torch.no_grad():
+                        raw_logit = float(self._deberta_model(**{k: v.to(self._settings.AI_DEVICE) for k, v in enc.items()}).logits.squeeze().item())
+                    aes_norm = 100.0 / (1.0 + float(np.exp(-raw_logit)))
 
             final_score, breakdown = compute_calibrated_writing_score(
                 student_answer=student_answer,

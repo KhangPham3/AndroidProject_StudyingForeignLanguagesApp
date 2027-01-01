@@ -568,3 +568,140 @@ async def test_admin_create_and_edit_staff_accounts(test_env, client: AsyncClien
     )
     assert upd_adm2.status_code == 200
     assert upd_adm2.json()["full_name"] == "Phạm Quản Trị Hai"
+
+
+@pytest.mark.asyncio
+async def test_qa_audit_round2_backend_security_and_edge_cases(test_env, client: AsyncClient):
+    """Regression coverage for QA round-2 P0/P1/P2 backend fixes."""
+    _, session_maker = test_env
+    adm_id, adm_h = await _register_and_login(
+        client, "adm_r2", "adm_r2@example.com", role=UserRole.ADMIN, db_session_maker=session_maker
+    )
+    lrn_id, lrn_h = await _register_and_login(client, "lrn_r2", "lrn_r2@example.com")
+
+    # 1. Explicit null on NOT NULL columns in Admin PUT must return 422 (never 500)
+    assert (await client.put(f"/api/v1/admin/users/{lrn_id}", headers=adm_h, json={"username": None})).status_code == 422
+    assert (await client.put(f"/api/v1/admin/users/{adm_id}", headers=adm_h, json={"is_active": None})).status_code == 422
+
+    asg = await client.post(
+        "/api/v1/admin/assignments",
+        headers=adm_h,
+        json={
+            "skill_type": "WRITING",
+            "title": "QA R2 Essay",
+            "content_prompt": "Write about tech",
+            "reference_answers": {"topic": "tech", "min_words": "", "max_words": "bad"},
+        },
+    )
+    assert asg.status_code == 201
+    asg_id = asg.json()["assignment_id"]
+    assert (await client.put(f"/api/v1/admin/assignments/{asg_id}", headers=adm_h, json={"title": None})).status_code == 422
+
+    li = await client.post(
+        "/api/v1/admin/learning-items",
+        headers=adm_h,
+        json={"content_text": "Apple", "ipa_transcription": "/ˈæpəl/", "difficulty_level": "A1", "topic_tag": "food"},
+    )
+    assert li.status_code == 201
+    li_id = li.json()["item_id"]
+    assert (await client.put(f"/api/v1/admin/learning-items/{li_id}", headers=adm_h, json={"content_text": None})).status_code == 422
+
+    # 2. Out-of-range birth_date on register returns 422 (never 500 CheckViolationError)
+    bad_reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "baby_user",
+            "email": "baby@example.com",
+            "password": "Password123!",
+            "full_name": "Baby Test",
+            "birth_date": "2025-01-01",
+        },
+    )
+    assert bad_reg.status_code == 422
+
+    # 3. Mixed naive + UTC-aware reviewed_at in /sync/batch succeeds (200) and deduplicates IDs
+    dup_log_id = str(uuid.uuid4())
+    naive_log_id = str(uuid.uuid4())
+    sync_r = await client.post(
+        "/api/v1/sync/batch",
+        headers=lrn_h,
+        json={
+            "review_logs": [
+                {"log_id": dup_log_id, "item_id": li_id, "rating": 3, "elapsed_days": 1.0, "reviewed_at": "2026-05-01T10:00:00Z"},
+                {"log_id": dup_log_id, "item_id": li_id, "rating": 3, "elapsed_days": 1.0, "reviewed_at": "2026-05-01T10:00:00Z"},
+                {"log_id": naive_log_id, "item_id": li_id, "rating": 4, "elapsed_days": 1.0, "reviewed_at": "2026-05-01T10:05:00"},
+            ],
+            "submissions": [],
+        },
+    )
+    assert sync_r.status_code == 200
+    assert len(sync_r.json()["synced_log_ids"]) == 2
+
+    # 4. Submitting directly to PLACEMENT_ASSIGNMENT_ID is rejected (400)
+    from app.services.placement_service import PLACEMENT_ASSIGNMENT_ID
+    fake_pl = await client.post(
+        "/api/v1/submissions",
+        headers=lrn_h,
+        json={"assignment_id": str(PLACEMENT_ASSIGNMENT_ID), "student_answer": "fake"},
+    )
+    assert fake_pl.status_code == 400
+
+    # 5. CSV formula injection neutralization
+    inj_reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "formula_u",
+            "email": "formula@example.com",
+            "password": "Password123!",
+            "full_name": "=HYPERLINK(\"http://evil\",\"Click\")",
+        },
+    )
+    assert inj_reg.status_code == 201
+    csv_r = await client.get("/api/v1/admin/reports/export?format=csv&report_type=learners", headers=adm_h)
+    assert csv_r.status_code == 200
+    csv_text = csv_r.content.decode("utf-8-sig")
+    assert "'=HYPERLINK" in csv_text or "'=hyperlink" in csv_text.lower()
+
+    # 6. Restore rejects NaN constants and invalid JSONB types without leaking SQL
+    nan_payload = b'{"metadata": {}, "tables": {"users": [{"ai_score": NaN}]}}'
+    nan_r = await client.post(
+        "/api/v1/admin/backup/restore",
+        headers=adm_h,
+        files={"file": ("bad.json", nan_payload, "application/json")},
+    )
+    assert nan_r.status_code == 400
+
+    bad_jsonb_payload = await client.get("/api/v1/admin/backup/download?format=json", headers=adm_h)
+    assert bad_jsonb_payload.status_code == 200
+    bdata = bad_jsonb_payload.json()
+    bdata["tables"]["assignments"][0]["reference_answers"] = ["not-a-dict"]
+    import json as _json
+    bad_jb = await client.post(
+        "/api/v1/admin/backup/restore",
+        headers=adm_h,
+        files={"file": ("bad_jb.json", _json.dumps(bdata).encode("utf-8"), "application/json")},
+    )
+    assert bad_jb.status_code == 422
+
+    # 7. OTP fallback TTL check never resurrects expired key to 300s
+    from app.services.auth_service import _InMemoryRedisFallback, clear_otp_redis_override, set_otp_redis_override, verify_reset_otp
+    class _ZeroTtlRedis(_InMemoryRedisFallback):
+        def ttl(self, key: str) -> int:
+            return 0
+    zfake = _ZeroTtlRedis()
+    zfake.setex("pwd_reset:ttltest@example.com", 300, '{"otp":"123456","attempts":0}')
+    set_otp_redis_override(zfake)
+    try:
+        with pytest.raises(Exception) as exc_info:
+            await verify_reset_otp("ttltest@example.com", "123456")
+        assert getattr(exc_info.value, "status_code", None) == 400
+        assert zfake.get("pwd_reset:ttltest@example.com") is None
+    finally:
+        clear_otp_redis_override()
+
+    # 8. RapidFuzz tolerates string accepted_answers & writing rubric tolerates invalid min_words/max_words
+    from app.ai.nlp_pipeline import _grade_gap_fill_rapidfuzz, compute_calibrated_writing_score
+    rf = _grade_gap_fill_rapidfuzz("hello", {"accepted_answers": "hello"})
+    assert rf.score == 100.0
+    w_score, _ = compute_calibrated_writing_score("This is a sample English sentence for testing rubric safety.", 0.8, [], {"min_words": "", "max_words": "bad"})
+    assert 0.0 <= w_score <= 100.0

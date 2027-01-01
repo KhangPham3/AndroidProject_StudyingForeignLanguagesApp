@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -64,7 +65,14 @@ async def update_learning_item(
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Learning item not found")
 
-    for field_name, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for col in ("content_text", "ipa_transcription", "difficulty_level", "topic_tag"):
+        if col in updates and updates[col] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Trường '{col}' không được để null.",
+            )
+    for field_name, value in updates.items():
         setattr(item, field_name, value)
 
     await db.commit()
@@ -121,7 +129,14 @@ async def update_assignment(
     if assignment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
 
-    for field_name, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for col in ("skill_type", "title", "content_prompt", "reference_answers"):
+        if col in updates and updates[col] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Trường '{col}' không được để null.",
+            )
+    for field_name, value in updates.items():
         setattr(assignment, field_name, value)
 
     await db.commit()
@@ -249,7 +264,14 @@ async def create_user_admin(
         is_active=payload.is_active,
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tên đăng nhập hoặc email đã tồn tại.",
+        )
     await db.refresh(user)
     return user
 
@@ -268,6 +290,12 @@ async def update_user_admin(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     updates = payload.model_dump(exclude_unset=True)
+    for col in ("username", "email", "full_name", "role", "is_active", "current_level"):
+        if col in updates and updates[col] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Trường '{col}' không được để null.",
+            )
     if user.user_id == current_user.user_id:
         if updates.get("is_active") is False:
             raise HTTPException(
@@ -327,6 +355,13 @@ async def update_user_admin(
     for field_name, value in updates.items():
         setattr(user, field_name, value)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tên đăng nhập hoặc email đã tồn tại.",
+        )
     await db.refresh(user)
     return user
