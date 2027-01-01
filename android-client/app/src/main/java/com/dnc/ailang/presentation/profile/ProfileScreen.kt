@@ -81,7 +81,6 @@ import com.dnc.ailang.presentation.components.SectionHeader
 import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
 import com.dnc.ailang.presentation.components.capitalizeEachWord
-import com.dnc.ailang.presentation.components.capitalizeWordStartsWhileTyping
 import com.dnc.ailang.presentation.theme.AilangPalette
 import com.dnc.ailang.presentation.theme.EditorialSerif
 import com.dnc.ailang.presentation.theme.LocalUiPreferences
@@ -122,8 +121,8 @@ fun ProfileScreen(
     var fullName by remember(user?.userId, user?.fullName) { mutableStateOf(user?.fullName.orEmpty()) }
     var birthDateIso by remember(user?.userId, user?.birthDate) { mutableStateOf(user?.birthDate) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var gender by remember(user?.userId, user?.gender) { mutableStateOf(user?.gender ?: "MALE") }
-    var occupation by remember(user?.userId, user?.occupation) { mutableStateOf(user?.occupation ?: "STUDENT") }
+    var gender by remember(user?.userId, user?.gender) { mutableStateOf(user?.gender) }
+    var occupation by remember(user?.userId, user?.occupation) { mutableStateOf(user?.occupation) }
     var selectedTargetLevels by remember(user?.userId, user?.targetLevels) {
         mutableStateOf(user?.targetLevels?.toSet()?.ifEmpty { setOf("B2") } ?: setOf("B2"))
     }
@@ -367,7 +366,7 @@ fun ProfileScreen(
             val isAdmin = uiState.user?.role == UserRole.ADMIN
             OutlinedTextField(
                 value = fullName,
-                onValueChange = { if (isAdmin) fullName = capitalizeWordStartsWhileTyping(it) },
+                onValueChange = { if (isAdmin) fullName = it },
                 label = { Text("Họ và tên") },
                 readOnly = !isAdmin,
                 enabled = isAdmin,
@@ -660,6 +659,7 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(14.dp))
             BouncyPrimaryButton(
                 text = "Lưu hồ sơ",
+                enabled = user != null && !uiState.isSaving,
                 isLoading = uiState.isSaving,
                 onClick = {
                     val isAdmin = uiState.user?.role == UserRole.ADMIN
@@ -715,9 +715,10 @@ fun ProfileScreen(
                 color = AilangPalette.MutedSlate,
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 listOf(
                     Triple(ThemeMode.SYSTEM, "Hệ thống", Icons.Rounded.BrightnessAuto),
@@ -739,7 +740,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                         },
-                        label = { Text(label, maxLines = 1) },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
                         shape = RoundedCornerShape(999.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AilangPalette.Cobalt,
@@ -750,7 +751,6 @@ fun ProfileScreen(
                             iconColor = AilangPalette.MutedSlate,
                         ),
                         border = null,
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }

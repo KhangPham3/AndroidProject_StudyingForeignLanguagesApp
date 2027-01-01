@@ -95,7 +95,10 @@ fun DailyStudyScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopActiveAudioForBackground()
+        }
     }
     LaunchedEffect(uiState.speechResult) {
         val result = uiState.speechResult ?: return@LaunchedEffect

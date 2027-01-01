@@ -47,6 +47,7 @@ class PlacementViewModel(
     }
 
     fun startTest() {
+        if (_uiState.value.isLoading || _uiState.value.isSubmitting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, statusMessage = null) }
             val res = placementRepository.getPlacementTest()
@@ -67,6 +68,7 @@ class PlacementViewModel(
     }
 
     fun cancelTest() {
+        if (_uiState.value.isSubmitting) return
         _uiState.update { it.copy(isTakingTest = false, currentQuestionIndex = 0) }
     }
 
@@ -85,7 +87,7 @@ class PlacementViewModel(
 
     fun submitTest() {
         val state = _uiState.value
-        if (state.questions.isEmpty()) return
+        if (state.isSubmitting || state.questions.isEmpty()) return
         if (state.selectedAnswers.size < state.questions.size) {
             _uiState.update {
                 it.copy(errorMessage = "Vui lòng trả lời đủ ${state.questions.size} câu trước khi nộp bài.")

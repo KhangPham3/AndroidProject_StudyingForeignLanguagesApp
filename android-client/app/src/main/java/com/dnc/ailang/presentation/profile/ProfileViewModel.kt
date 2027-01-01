@@ -49,14 +49,17 @@ class ProfileViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val profileRes = authRepository.fetchProfile()
-            val recRes = authRepository.fetchRecommendations()
+            val effectiveRole = profileRes.getOrNull()?.role
+                ?: authRepository.getCachedRole()?.let { runCatching { UserRole.valueOf(it) }.getOrNull() }
+            val isStaff = effectiveRole == UserRole.ADMIN || effectiveRole == UserRole.LECTURER
+            val recRes = if (!isStaff) authRepository.fetchRecommendations() else null
             val url = authRepository.getServerUrl()
             profileRes.onSuccess { onUserUpdated(it) }
             _uiState.update { state ->
                 state.copy(
                     isLoading = false,
                     user = profileRes.getOrNull() ?: state.user,
-                    recommendations = recRes.getOrNull() ?: state.recommendations,
+                    recommendations = if (isStaff) null else (recRes?.getOrNull() ?: state.recommendations),
                     serverUrl = url,
                     connectionModeLabel = detectModeLabel(url),
                     errorMessage = profileRes.exceptionOrNull()?.message,

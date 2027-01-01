@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.Period
 
 data class AdminUiState(
     val isAdmin: Boolean = false,
@@ -105,6 +107,7 @@ class AdminViewModel(
     }
 
     fun approveSubmission(submissionId: String, score: Double, feedback: String) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
             val res = adminRepository.approveSubmission(
@@ -133,6 +136,7 @@ class AdminViewModel(
         exerciseType: String = "",
         tagsCsv: String = "",
     ) {
+        if (_uiState.value.isLoading) return
         if (title.isBlank() || contentPrompt.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Vui lòng nhập tiêu đề và đề bài.") }
             return
@@ -167,6 +171,7 @@ class AdminViewModel(
         exerciseType: String,
         tagsCsv: String,
     ) {
+        if (_uiState.value.isLoading) return
         if (title.isBlank() || contentPrompt.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Vui lòng nhập tiêu đề và đề bài.") }
             return
@@ -193,13 +198,15 @@ class AdminViewModel(
     }
 
     fun deleteAssignment(assignmentId: String) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
             val res = adminRepository.deleteAssignment(assignmentId)
             res.onSuccess {
                 _uiState.update { it.copy(statusMessage = "Đã xóa bài tập.") }
                 refreshAll()
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message) }
+                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
             }
         }
     }
@@ -210,6 +217,7 @@ class AdminViewModel(
         difficultyLevel: String,
         topicTag: String,
     ) {
+        if (_uiState.value.isLoading) return
         if (contentText.isBlank() || ipaTranscription.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Vui lòng nhập câu tiếng Anh và phiên âm IPA.") }
             return
@@ -238,6 +246,7 @@ class AdminViewModel(
         difficultyLevel: String,
         topicTag: String,
     ) {
+        if (_uiState.value.isLoading) return
         if (contentText.isBlank() || ipaTranscription.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Vui lòng nhập câu tiếng Anh và phiên âm IPA.") }
             return
@@ -261,13 +270,15 @@ class AdminViewModel(
     }
 
     fun deleteLearningItem(itemId: String) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
             val res = adminRepository.deleteLearningItem(itemId)
             res.onSuccess {
                 _uiState.update { it.copy(statusMessage = "Đã xóa thẻ học liệu.") }
                 refreshAll()
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message) }
+                _uiState.update { it.copy(isLoading = false, errorMessage = err.message) }
             }
         }
     }
@@ -283,6 +294,7 @@ class AdminViewModel(
         gender: String? = null,
         isActive: Boolean = true,
     ) {
+        if (_uiState.value.isLoading) return
         val trimmedName = fullName.trim()
         val trimmedUser = username.trim().lowercase()
         val trimmedEmail = email.trim().lowercase()
@@ -341,6 +353,30 @@ class AdminViewModel(
         birthDate: String? = null,
         gender: String? = null,
     ) {
+        if (_uiState.value.isLoading) return
+        val cleanUsername = username?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (cleanUsername != null && !Regex("^[A-Za-z0-9_.-]{3,32}$").matches(cleanUsername)) {
+            _uiState.update { it.copy(errorMessage = "Tên đăng nhập gồm 3–32 ký tự không dấu (chữ, số, _, ., -).") }
+            return
+        }
+        val cleanEmail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (cleanEmail != null && (!cleanEmail.contains("@") || !cleanEmail.contains("."))) {
+            _uiState.update { it.copy(errorMessage = "Vui lòng nhập email hợp lệ.") }
+            return
+        }
+        val cleanPassword = password?.takeIf { it.isNotEmpty() }
+        if (cleanPassword != null && cleanPassword.length < 6) {
+            _uiState.update { it.copy(errorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.") }
+            return
+        }
+        val cleanBirthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanBirthDate != null) {
+            val age = runCatching { Period.between(LocalDate.parse(cleanBirthDate), LocalDate.now()).years }.getOrNull()
+            if (age == null || age !in 6..120) {
+                _uiState.update { it.copy(errorMessage = "Ngày sinh không hợp lệ (YYYY-MM-DD, tuổi 6–120).") }
+                return
+            }
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
             val res = adminRepository.updateUser(
@@ -349,10 +385,10 @@ class AdminViewModel(
                 isActive = isActive,
                 currentLevel = currentLevel,
                 fullName = fullName,
-                username = username?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
-                email = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
-                password = password?.takeIf { it.isNotEmpty() },
-                birthDate = birthDate?.trim()?.takeIf { it.isNotEmpty() },
+                username = cleanUsername,
+                email = cleanEmail,
+                password = cleanPassword,
+                birthDate = cleanBirthDate,
                 gender = gender?.trim()?.takeIf { it.isNotEmpty() },
             )
             res.onSuccess { updated ->
@@ -375,6 +411,7 @@ class AdminViewModel(
         lecturerNote: String,
         recommendedAssignmentIds: List<String>?,
     ) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, statusMessage = null, errorMessage = null) }
             val res = adminRepository.adjustPlacementResult(

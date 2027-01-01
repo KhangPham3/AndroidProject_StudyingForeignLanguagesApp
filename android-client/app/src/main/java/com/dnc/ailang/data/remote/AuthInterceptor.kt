@@ -63,7 +63,7 @@ class AuthInterceptor(
             }
             val versionSnapshot = tokenStore.currentSessionVersion()
             val refreshed = attemptSilentRelogin(versionSnapshot)
-            refreshed to (tokenStore.currentSessionVersion() >= versionSnapshot && !tokenStore.getToken().isNullOrBlank())
+            refreshed to (tokenStore.currentSessionVersion() == versionSnapshot && !tokenStore.getToken().isNullOrBlank())
         }
 
         return if (!recoveredToken.isNullOrBlank()) {

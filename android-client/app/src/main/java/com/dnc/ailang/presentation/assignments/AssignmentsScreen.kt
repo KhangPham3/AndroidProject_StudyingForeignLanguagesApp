@@ -77,6 +77,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,7 +126,10 @@ fun AssignmentsScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopActiveAudioForBackground()
+        }
     }
     LaunchedEffect(uiState.speakingResult) {
         val result = uiState.speakingResult ?: return@LaunchedEffect
@@ -304,11 +308,7 @@ fun AssignmentsContent(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            BackHandler(enabled = uiState.selectedAssignment != null) {
-        onSelectAssignment(null)
-    }
-
-    AnimatedContent(
+            AnimatedContent(
                 targetState = modeTab,
                 modifier = Modifier
                     .weight(1f)
@@ -534,7 +534,7 @@ private fun AssignmentWorkspace(
     onStartOrStopSpeaking: () -> Unit,
     onSubmitAnswer: (assignmentId: String, answer: String) -> Unit,
 ) {
-    var answerText by remember(assignment.assignmentId) { mutableStateOf("") }
+    var answerText by rememberSaveable(assignment.assignmentId) { mutableStateOf("") }
     var useTextFallbackForSpeaking by remember(assignment.assignmentId) { mutableStateOf(false) }
     val (skillBg, skillFg) = skillColors(assignment.skillType)
 

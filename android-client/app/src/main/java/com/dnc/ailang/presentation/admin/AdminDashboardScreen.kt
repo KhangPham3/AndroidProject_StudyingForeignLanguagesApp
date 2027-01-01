@@ -107,11 +107,24 @@ import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
 import com.dnc.ailang.presentation.components.ThemeQuickToggleButton
 import com.dnc.ailang.presentation.components.capitalizeEachWord
-import com.dnc.ailang.presentation.components.capitalizeWordStartsWhileTyping
 import com.dnc.ailang.presentation.theme.AilangPalette
 import com.dnc.ailang.presentation.theme.IpaFontFamily
 import com.dnc.ailang.presentation.theme.LocalUiSoundManager
 import com.google.gson.JsonParser
+import java.time.LocalDate
+import java.time.Period
+
+private val ADMIN_USERNAME_REGEX = Regex("^[A-Za-z0-9_.-]{3,32}$")
+
+private fun isValidBirthDateOrBlank(raw: String): Boolean {
+    val t = raw.trim()
+    if (t.isEmpty()) return true
+    return runCatching {
+        val dob = LocalDate.parse(t)
+        val age = Period.between(dob, LocalDate.now()).years
+        age in 6..120
+    }.getOrDefault(false)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -355,6 +368,7 @@ fun AdminDashboardScreen(
                         3 -> if (isAdmin) {
                             UsersTab(
                                 users = uiState.users,
+                                isMutating = uiState.isLoading,
                                 onCreateUser = viewModel::createUser,
                                 onUpdateUser = viewModel::updateUser,
                             )
@@ -917,6 +931,8 @@ private fun ContentTab(
     var showCreateForm by remember { mutableStateOf(false) }
     var editingAssignmentId by remember { mutableStateOf<String?>(null) }
     var editingLearningItemId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteAssignment by remember { mutableStateOf<Assignment?>(null) }
+    var pendingDeleteLearningItem by remember { mutableStateOf<com.dnc.ailang.domain.model.LearningItem?>(null) }
 
     var skill by remember { mutableStateOf(SkillType.WRITING) }
     var level by remember { mutableStateOf("B1") }
@@ -943,6 +959,50 @@ private fun ContentTab(
         itemText = ""
         itemIpa = ""
         itemTopic = "general"
+    }
+
+    pendingDeleteAssignment?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAssignment = null },
+            title = { Text("Xác nhận xóa bài tập") },
+            text = { Text("Bạn có chắc chắn muốn xóa bài tập \"${target.title}\"? Thao tác này không thể hoàn tác.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isLoading,
+                    onClick = {
+                        onDeleteAssignment(target.assignmentId)
+                        pendingDeleteAssignment = null
+                    },
+                ) {
+                    Text("Xóa", color = AilangPalette.CoralInk, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteAssignment = null }) { Text("Hủy") }
+            },
+        )
+    }
+
+    pendingDeleteLearningItem?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLearningItem = null },
+            title = { Text("Xác nhận xóa thẻ IPA") },
+            text = { Text("Bạn có chắc chắn muốn xóa thẻ \"${target.contentText}\"? Thao tác này không thể hoàn tác.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isLoading,
+                    onClick = {
+                        onDeleteLearningItem(target.itemId)
+                        pendingDeleteLearningItem = null
+                    },
+                ) {
+                    Text("Xóa", color = AilangPalette.CoralInk, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLearningItem = null }) { Text("Hủy") }
+            },
+        )
     }
 
     LazyColumn(
@@ -1156,6 +1216,17 @@ private fun ContentTab(
         }
 
         if (contentMode == 0) {
+            if (uiState.assignments.isEmpty()) {
+                item {
+                    SoftCard {
+                        Text(
+                            text = "Chưa có bài tập nào.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AilangPalette.MutedSlate,
+                        )
+                    }
+                }
+            }
             items(uiState.assignments, key = { it.assignmentId }) { asg ->
                 SoftCard(padding = 14.dp) {
                     Row(
@@ -1184,26 +1255,43 @@ private fun ContentTab(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        IconButton(onClick = {
-                            editingAssignmentId = asg.assignmentId
-                            skill = asg.skillType
-                            level = asg.difficultyLevel
-                            title = asg.title
-                            prompt = asg.contentPrompt
-                            exerciseType = asg.exerciseType
-                            tagsCsv = asg.tags.joinToString(", ")
-                            refText = extractReferencePreview(asg)
-                            showCreateForm = true
-                        }) {
+                        IconButton(
+                            enabled = !uiState.isLoading,
+                            onClick = {
+                                editingAssignmentId = asg.assignmentId
+                                skill = asg.skillType
+                                level = asg.difficultyLevel
+                                title = asg.title
+                                prompt = asg.contentPrompt
+                                exerciseType = asg.exerciseType
+                                tagsCsv = asg.tags.joinToString(", ")
+                                refText = extractReferencePreview(asg)
+                                showCreateForm = true
+                            },
+                        ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Chỉnh sửa", tint = AilangPalette.Cobalt)
                         }
-                        IconButton(onClick = { onDeleteAssignment(asg.assignmentId) }) {
+                        IconButton(
+                            enabled = !uiState.isLoading,
+                            onClick = { pendingDeleteAssignment = asg },
+                        ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = AilangPalette.Coral)
                         }
                     }
                 }
             }
         } else {
+            if (uiState.learningItems.isEmpty()) {
+                item {
+                    SoftCard {
+                        Text(
+                            text = "Chưa có thẻ học liệu IPA nào.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AilangPalette.MutedSlate,
+                        )
+                    }
+                }
+            }
             items(uiState.learningItems, key = { it.itemId }) { li ->
                 val tier = DifficultyTier.fromCefr(li.difficultyLevel)
                 SoftCard(padding = 14.dp) {
@@ -1225,17 +1313,23 @@ private fun ContentTab(
                                 color = AilangPalette.SkyInk,
                             )
                         }
-                        IconButton(onClick = {
-                            editingLearningItemId = li.itemId
-                            itemText = li.contentText
-                            itemIpa = li.ipaTranscription
-                            level = li.difficultyLevel
-                            itemTopic = li.topicTag
-                            showCreateForm = true
-                        }) {
+                        IconButton(
+                            enabled = !uiState.isLoading,
+                            onClick = {
+                                editingLearningItemId = li.itemId
+                                itemText = li.contentText
+                                itemIpa = li.ipaTranscription
+                                level = li.difficultyLevel
+                                itemTopic = li.topicTag
+                                showCreateForm = true
+                            },
+                        ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Chỉnh sửa", tint = AilangPalette.Cobalt)
                         }
-                        IconButton(onClick = { onDeleteLearningItem(li.itemId) }) {
+                        IconButton(
+                            enabled = !uiState.isLoading,
+                            onClick = { pendingDeleteLearningItem = li },
+                        ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = AilangPalette.Coral)
                         }
                     }
@@ -1249,6 +1343,7 @@ private fun ContentTab(
 @Composable
 private fun UsersTab(
     users: List<User>,
+    isMutating: Boolean,
     onCreateUser: (
         username: String,
         email: String,
@@ -1386,6 +1481,18 @@ private fun UsersTab(
             }
         }
 
+        if (filtered.isEmpty()) {
+            item {
+                SoftCard {
+                    Text(
+                        text = if (users.isEmpty()) "Chưa có tài khoản nào." else "Không tìm thấy tài khoản phù hợp bộ lọc.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AilangPalette.MutedSlate,
+                    )
+                }
+            }
+        }
+
         items(filtered, key = { it.userId }) { user ->
             val isStaff = user.role == UserRole.ADMIN || user.role == UserRole.LECTURER
             SoftCard(padding = 14.dp) {
@@ -1462,6 +1569,7 @@ private fun UsersTab(
                     }
                     Switch(
                         checked = user.isActive,
+                        enabled = !isMutating,
                         onCheckedChange = { active ->
                             onUpdateUser(user.userId, null, active, null, null, null, null, null, null, null)
                         },
@@ -1496,9 +1604,10 @@ private fun CreateUserAdminDialog(
     var gender by remember { mutableStateOf<String?>("MALE") }
     var isActive by remember { mutableStateOf(true) }
 
+    val trimmedEmail = email.trim().lowercase()
     val canSubmit = fullName.trim().length >= 2 &&
-        username.trim().length >= 3 &&
-        email.contains("@") &&
+        ADMIN_USERNAME_REGEX.matches(username.trim()) &&
+        trimmedEmail.contains("@") && trimmedEmail.contains(".") &&
         password.length >= 6
 
     AlertDialog(
@@ -1511,7 +1620,7 @@ private fun CreateUserAdminDialog(
             ) {
                 OutlinedTextField(
                     value = fullName,
-                    onValueChange = { fullName = capitalizeWordStartsWhileTyping(it) },
+                    onValueChange = { fullName = it },
                     label = { Text("Họ và tên *") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     singleLine = true,
@@ -1654,9 +1763,12 @@ private fun EditUserAdminDialog(
     var gender by remember(user.userId) { mutableStateOf(user.gender?.uppercase()) }
     var isActive by remember(user.userId) { mutableStateOf(user.isActive) }
 
+    val trimmedEmail = email.trim().lowercase()
+    val birthDateValid = isValidBirthDateOrBlank(birthDate)
     val canSave = fullName.trim().length >= 2 &&
-        username.trim().length >= 3 &&
-        email.contains("@") &&
+        ADMIN_USERNAME_REGEX.matches(username.trim()) &&
+        trimmedEmail.contains("@") && trimmedEmail.contains(".") &&
+        birthDateValid &&
         (newPassword.isEmpty() || newPassword.length >= 6)
 
     AlertDialog(
@@ -1669,7 +1781,7 @@ private fun EditUserAdminDialog(
             ) {
                 OutlinedTextField(
                     value = fullName,
-                    onValueChange = { fullName = capitalizeWordStartsWhileTyping(it) },
+                    onValueChange = { fullName = it },
                     label = { Text("Họ và tên") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     singleLine = true,
@@ -1715,6 +1827,12 @@ private fun EditUserAdminDialog(
                     onValueChange = { birthDate = it },
                     label = { Text("Ngày sinh (YYYY-MM-DD, tùy chọn)") },
                     placeholder = { Text("VD: 1995-08-20") },
+                    isError = !birthDateValid,
+                    supportingText = if (!birthDateValid) {
+                        { Text("Nhập đúng định dạng YYYY-MM-DD (tuổi 6–120)") }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),

@@ -100,8 +100,7 @@ class StudyViewModel(
     }
 
     fun selectTier(tier: DifficultyTier?) {
-        ttsManager.stop()
-        pcmAudioPlayer.stop()
+        stopActiveAudioForBackground()
         audioRecorderManager.clearRecordedPcm()
         _uiState.update { state ->
             val filtered = filterByTier(state.allCards, tier)
@@ -161,8 +160,7 @@ class StudyViewModel(
     fun rateCurrentCard(rating: ReviewRating) {
         if (_uiState.value.isRating) return
         val current = _uiState.value.cards.getOrNull(_uiState.value.currentIndex) ?: return
-        ttsManager.stop()
-        pcmAudioPlayer.stop()
+        stopActiveAudioForBackground()
         audioRecorderManager.clearRecordedPcm()
         viewModelScope.launch {
             _uiState.update { it.copy(isRating = true) }
@@ -187,6 +185,7 @@ class StudyViewModel(
     }
 
     fun startSpeechPractice() {
+        if (_uiState.value.isRecordingSpeech || _uiState.value.isWaitingResult) return
         val current = _uiState.value.cards.getOrNull(_uiState.value.currentIndex) ?: return
         val token = authRepository.getCachedToken()
         if (token.isNullOrBlank()) {
@@ -242,6 +241,7 @@ class StudyViewModel(
                 override fun onError(message: String) {
                     resultTimeoutJob?.cancel()
                     resultTimeoutJob = null
+                    speechWebSocketClient.close()
                     val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
                     _uiState.update {
                         it.copy(

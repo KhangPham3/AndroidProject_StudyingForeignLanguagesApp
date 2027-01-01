@@ -51,10 +51,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -155,7 +157,7 @@ fun MainNavHost(
             RootStage.STAFF -> {
                 val userScopeKey = "${authState.userId ?: "anon"}_${authState.role.name}"
                 val isAdmin = authState.role == UserRole.ADMIN
-                var showStaffProfile by remember(userScopeKey) { mutableStateOf(false) }
+                var showStaffProfile by rememberSaveable(userScopeKey) { mutableStateOf(false) }
                 val adminViewModel: AdminViewModel = viewModel(
                     key = "admin_$userScopeKey",
                     factory = simpleFactory {
@@ -219,7 +221,7 @@ fun MainNavHost(
             RootStage.LEARNER -> {
                 val context = LocalContext.current
                 val userScopeKey = "${authState.userId ?: "anon"}_${authState.role.name}"
-                var selectedTab by remember(userScopeKey) { mutableIntStateOf(0) }
+                var selectedTab by rememberSaveable(userScopeKey) { mutableIntStateOf(0) }
                 var showReminderDialog by remember { mutableStateOf(false) }
                 var reminderConfig by remember {
                     mutableStateOf(StudyReminderManager.loadConfig(context))
@@ -330,6 +332,8 @@ fun MainNavHost(
                                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                                             ),
                                             color = AilangPalette.SlateInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         if (!authState.fullName.isNullOrBlank()) {
                                             val lvlTag = effectiveLevel?.let { " · $it" }.orEmpty()
@@ -337,6 +341,8 @@ fun MainNavHost(
                                                 text = "${authState.fullName}$lvlTag",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = AilangPalette.MutedSlate,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }

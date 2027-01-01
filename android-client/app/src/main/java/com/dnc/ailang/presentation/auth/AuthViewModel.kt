@@ -48,6 +48,7 @@ class AuthViewModel(
 
     @Volatile
     private var manualLogoutInProgress: Boolean = false
+    private var logoutJob: Job? = null
     private var cooldownJob: Job? = null
 
     init {
@@ -125,6 +126,7 @@ class AuthViewModel(
     }
 
     fun dismissForgotPasswordDialog() {
+        cooldownJob?.cancel()
         _uiState.update {
             it.copy(
                 showForgotFlow = false,
@@ -133,35 +135,38 @@ class AuthViewModel(
                 forgotLoading = false,
                 forgotError = null,
                 forgotMessage = null,
+                forgotCooldownSec = 0,
             )
         }
     }
 
     fun goBackForgotStep() {
+        if (_uiState.value.forgotLoading) return
         val step = _uiState.value.forgotStep
         when {
             step >= 3 -> _uiState.update {
                 it.copy(forgotStep = 2, forgotError = null, forgotMessage = null)
             }
-            step == 2 -> _uiState.update {
-                it.copy(forgotStep = 1, forgotOtp = "", forgotError = null, forgotMessage = null)
-            }
+            step == 2 -> backToForgotEmailStep()
             else -> dismissForgotPasswordDialog()
         }
     }
 
     fun backToForgotEmailStep() {
+        cooldownJob?.cancel()
         _uiState.update {
             it.copy(
                 forgotStep = 1,
                 forgotOtp = "",
                 forgotError = null,
                 forgotMessage = null,
+                forgotCooldownSec = 0,
             )
         }
     }
 
     fun requestPasswordResetOtp(email: String, isResend: Boolean = false) {
+        if (_uiState.value.forgotLoading) return
         val trimmed = email.trim()
         if (trimmed.isEmpty() || !trimmed.contains("@") || !trimmed.contains(".")) {
             _uiState.update {
@@ -202,11 +207,12 @@ class AuthViewModel(
     }
 
     fun resendPasswordResetOtp() {
-        if (_uiState.value.forgotCooldownSec > 0) return
+        if (_uiState.value.forgotLoading || _uiState.value.forgotCooldownSec > 0) return
         requestPasswordResetOtp(_uiState.value.forgotEmail, isResend = true)
     }
 
     fun verifyPasswordResetOtp(otp: String) {
+        if (_uiState.value.forgotLoading) return
         val email = _uiState.value.forgotEmail.trim()
         val cleanedOtp = otp.trim()
         if (!OTP_REGEX.matches(cleanedOtp)) {
@@ -240,6 +246,7 @@ class AuthViewModel(
     }
 
     fun submitResetPassword(newPassword: String, confirmPassword: String) {
+        if (_uiState.value.forgotLoading) return
         val email = _uiState.value.forgotEmail.trim()
         val cleanedOtp = _uiState.value.forgotOtp.trim()
         if (!OTP_REGEX.matches(cleanedOtp)) {
@@ -270,7 +277,7 @@ class AuthViewModel(
             res.onSuccess { msg ->
                 cooldownJob?.cancel()
                 val saved = authRepository.loadRememberedCredentials()
-                val resetRemembered = if (saved.username.equals(email, ignoreCase = true)) {
+                val resetRemembered = if (saved.rememberMe) {
                     authRepository.clearRememberedCredentials()
                     true
                 } else {
@@ -355,6 +362,7 @@ class AuthViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, serverMessage = null) }
+            logoutJob?.join()
             val res = authRepository.login(trimmedId, password)
             res.onSuccess { user ->
                 if (rememberMe) {
@@ -426,6 +434,7 @@ class AuthViewModel(
 
     fun logout() {
         manualLogoutInProgress = true
+        cooldownJob?.cancel()
         val saved = authRepository.loadRememberedCredentials()
         val serverUrl = authRepository.getServerUrl()
         _uiState.value = AuthUiState(
@@ -437,7 +446,7 @@ class AuthViewModel(
             errorMessage = null,
             serverMessage = null,
         )
-        viewModelScope.launch {
+        logoutJob = viewModelScope.launch {
             authRepository.logout()
             _uiState.update { it.copy(errorMessage = null, serverMessage = null) }
         }

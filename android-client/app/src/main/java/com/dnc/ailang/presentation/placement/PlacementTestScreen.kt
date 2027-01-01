@@ -97,7 +97,7 @@ fun PlacementTestScreen(
         wasSubmitting = uiState.isSubmitting
     }
 
-    BackHandler(enabled = uiState.isTakingTest) {
+    BackHandler(enabled = uiState.isTakingTest && !uiState.isSubmitting) {
         viewModel.cancelTest()
     }
 
@@ -132,6 +132,7 @@ fun PlacementTestScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlacementOverview(
     uiState: PlacementUiState,
@@ -203,6 +204,8 @@ private fun PlacementOverview(
                 Spacer(modifier = Modifier.height(16.dp))
                 BouncyPrimaryButton(
                     text = "Bắt đầu làm bài test",
+                    enabled = !uiState.isLoading && !uiState.isSubmitting,
+                    isLoading = uiState.isLoading,
                     onClick = onStartTest,
                 )
             }
@@ -212,6 +215,7 @@ private fun PlacementOverview(
         // Result Hero Card
         ResultSummaryCard(
             result = result,
+            isBusy = uiState.isLoading || uiState.isSubmitting,
             onRefresh = onRefresh,
             onRetake = onStartTest,
         )
@@ -304,7 +308,10 @@ private fun PlacementOverview(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
                                     SoftPill(
                                         text = assignment.skillType.name,
                                         backgroundColor = AilangPalette.SoftCobaltBg,
@@ -440,6 +447,7 @@ private fun PlacementOverview(
 @Composable
 private fun ResultSummaryCard(
     result: PlacementResult,
+    isBusy: Boolean,
     onRefresh: () -> Unit,
     onRetake: () -> Unit,
 ) {
@@ -520,6 +528,7 @@ private fun ResultSummaryCard(
         Spacer(modifier = Modifier.height(14.dp))
         OutlinedButton(
             onClick = onRetake,
+            enabled = !isBusy,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -561,7 +570,7 @@ private fun PlacementRunner(
                     fontWeight = FontWeight.Bold,
                     color = AilangPalette.Cobalt,
                 )
-                TextButton(onClick = onCancel) {
+                TextButton(onClick = onCancel, enabled = !uiState.isSubmitting) {
                     Text("Thoát", color = AilangPalette.MutedSlate)
                 }
             }
@@ -673,6 +682,7 @@ private fun PlacementRunner(
                 if (currentIdx > 0) {
                     OutlinedButton(
                         onClick = { onGoToQuestion(currentIdx - 1) },
+                        enabled = !uiState.isSubmitting,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -686,12 +696,14 @@ private fun PlacementRunner(
                 if (currentIdx < questions.size - 1) {
                     BouncyPrimaryButton(
                         text = "Câu tiếp theo",
+                        enabled = !uiState.isSubmitting,
                         onClick = { onGoToQuestion(currentIdx + 1) },
                         modifier = Modifier.weight(1f),
                     )
                 } else {
                     BouncyPrimaryButton(
                         text = "Nộp bài & Chấm AI",
+                        enabled = !uiState.isSubmitting,
                         isLoading = uiState.isSubmitting,
                         onClick = onSubmit,
                         gradientColors = listOf(AilangPalette.Mint, AilangPalette.Teal),

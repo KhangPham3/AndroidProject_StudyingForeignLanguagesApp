@@ -25,6 +25,7 @@ import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
@@ -77,7 +78,14 @@ class StudyRepositoryImpl(
         }
     }
 
-    override fun observePendingReviewCount(): Flow<Int> = learningDao.observePendingReviewCount()
+    override fun observePendingReviewCount(): Flow<Int> {
+        val activeUserId = tokenStore.getUserId()
+        return if (activeUserId.isNullOrBlank()) {
+            flowOf(0)
+        } else {
+            learningDao.observePendingReviewCountForUser(activeUserId)
+        }
+    }
 
     override suspend fun refreshDailyPlan(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {

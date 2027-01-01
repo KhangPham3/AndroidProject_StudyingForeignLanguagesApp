@@ -117,14 +117,8 @@ class AssignmentsViewModel(
     }
 
     fun selectAssignment(assignment: Assignment?) {
-        ttsManager.stop()
-        pcmAudioPlayer.stop()
+        stopActiveAudioForBackground()
         audioRecorderManager.clearRecordedPcm()
-        if (_uiState.value.isRecordingSpeaking) {
-            audioRecorderManager.stopStreaming()
-            recordingJob?.cancel()
-            speechWebSocketClient.close()
-        }
         _uiState.update {
             it.copy(
                 selectedAssignment = assignment,
@@ -178,6 +172,7 @@ class AssignmentsViewModel(
     }
 
     fun startSpeakingAssignment() {
+        if (_uiState.value.isRecordingSpeaking || _uiState.value.isWaitingSpeakingResult) return
         val assignment = _uiState.value.selectedAssignment ?: return
         val token = authRepository.getCachedToken()
         if (token.isNullOrBlank()) {
@@ -237,6 +232,7 @@ class AssignmentsViewModel(
                 override fun onError(message: String) {
                     resultTimeoutJob?.cancel()
                     resultTimeoutJob = null
+                    speechWebSocketClient.close()
                     val hasPcm = audioRecorderManager.getLastRecordedPcm().size >= 320
                     _uiState.update {
                         it.copy(

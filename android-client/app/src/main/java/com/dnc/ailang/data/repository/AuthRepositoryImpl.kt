@@ -1,7 +1,12 @@
 package com.dnc.ailang.data.repository
 
 import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.dnc.ailang.worker.SyncWorker
 import com.dnc.ailang.data.local.AilangDatabase
 import com.dnc.ailang.data.local.SavedCredentials
 import com.dnc.ailang.data.local.TokenStore
@@ -69,6 +74,19 @@ class AuthRepositoryImpl(
                 username = body.user.username,
                 currentLevel = body.user.currentLevel,
                 targetLevel = body.user.targetLevel,
+            )
+            // Resume any preserved offline queue for the authenticated user
+            val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "ailang_offline_sync",
+                ExistingWorkPolicy.KEEP,
+                syncRequest,
             )
             body.user.toDomain()
         }

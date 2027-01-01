@@ -22,6 +22,7 @@ class AmericanTtsManager(context: Context) {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    @Volatile
     private var tts: TextToSpeech? = null
 
     @Volatile
@@ -33,10 +34,9 @@ class AmericanTtsManager(context: Context) {
 
     init {
         runCatching {
-            var engine: TextToSpeech? = null
-            engine = TextToSpeech(context.applicationContext) { status ->
+            val engine = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    val langResult = engine?.setLanguage(Locale.US) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    val langResult = tts?.setLanguage(Locale.US) ?: TextToSpeech.LANG_NOT_SUPPORTED
                     val supported = langResult != TextToSpeech.LANG_MISSING_DATA &&
                         langResult != TextToSpeech.LANG_NOT_SUPPORTED
                     _isReady.value = supported

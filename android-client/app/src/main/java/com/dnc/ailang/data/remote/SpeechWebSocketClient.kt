@@ -9,6 +9,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -17,6 +18,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import java.util.concurrent.atomic.AtomicLong
 
 class SpeechWebSocketClient(
     private val okHttpClient: OkHttpClient,
@@ -24,7 +26,11 @@ class SpeechWebSocketClient(
     private val serverAutoDiscoverer: ServerAutoDiscoverer,
     private val gson: Gson = Gson(),
 ) {
+    @Volatile
     private var webSocket: WebSocket? = null
+    private val connectionGen = AtomicLong(0L)
+    @Volatile
+    private var retryJob: Job? = null
 
     interface Listener {
         fun onPartialTranscript(text: String)
@@ -42,6 +48,7 @@ class SpeechWebSocketClient(
 
     private fun connectPath(relativePath: String, listener: Listener, remainingRetries: Int) {
         close()
+        val myGen = connectionGen.incrementAndGet()
         val wsBaseUrl = tokenStore.getWsBaseUrl().trimEnd('/')
         val request = Request.Builder()
             .url("$wsBaseUrl$relativePath")
@@ -51,15 +58,16 @@ class SpeechWebSocketClient(
         var closedByClient = false
         var opened = false
         var retried = false
-        lateinit var currentWs: WebSocket
-        currentWs = okHttpClient.newWebSocket(
+        val currentWs = okHttpClient.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (myGen != connectionGen.get()) return
                     opened = true
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (myGen != connectionGen.get()) return
                     runCatching {
                         val root = JsonParser.parseString(text).asJsonObject
                         when (root.get("type")?.asString) {
@@ -103,20 +111,26 @@ class SpeechWebSocketClient(
                             }
                         }
                     }.onFailure { err ->
-                        listener.onError(err.message ?: "Failed to parse WebSocket response")
+                        if (myGen == connectionGen.get()) {
+                            listener.onError(err.message ?: "Failed to parse WebSocket response")
+                        }
                     }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (myGen != connectionGen.get()) return
                     if (!receivedFinal && !closedByClient && webSocket === this@SpeechWebSocketClient.webSocket) {
                         val code = response?.code
                         if (remainingRetries > 0 && !opened && !retried) {
                             retried = true
-                            CoroutineScope(Dispatchers.IO).launch {
+                            retryJob?.cancel()
+                            retryJob = CoroutineScope(Dispatchers.IO).launch {
                                 if (code in GATEWAY_ERROR_CODES) {
                                     delay(GATEWAY_RETRY_DELAY_MS)
                                 }
+                                if (myGen != connectionGen.get()) return@launch
                                 val recovered = serverAutoDiscoverer.discoverAndSave(forceRefresh = true)
+                                if (myGen != connectionGen.get()) return@launch
                                 if (recovered != null || code in GATEWAY_ERROR_CODES) {
                                     connectPath(relativePath, listener, remainingRetries = remainingRetries - 1)
                                 } else {
@@ -130,6 +144,7 @@ class SpeechWebSocketClient(
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (myGen != connectionGen.get()) return
                     closedByClient = true
                     webSocket.close(1000, null)
                 }
@@ -155,6 +170,9 @@ class SpeechWebSocketClient(
     }
 
     fun close() {
+        connectionGen.incrementAndGet()
+        retryJob?.cancel()
+        retryJob = null
         webSocket?.close(1000, "Client closed")
         webSocket = null
     }

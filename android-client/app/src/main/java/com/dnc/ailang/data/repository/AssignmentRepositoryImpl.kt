@@ -21,6 +21,7 @@ import com.dnc.ailang.domain.repository.AssignmentRepository
 import com.dnc.ailang.worker.SyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -78,13 +79,21 @@ class AssignmentRepositoryImpl(
                         interRaterAgreement = it.interRaterAgreement,
                         submittedAt = it.submittedAt,
                         approvedAt = it.approvedAt,
+                        isSynced = it.isSynced,
                     )
                 }
             }
         }
     }
 
-    override fun observePendingSubmissionCount(): Flow<Int> = assignmentDao.observePendingSubmissionCount()
+    override fun observePendingSubmissionCount(): Flow<Int> {
+        val activeUserId = tokenStore.getUserId()
+        return if (activeUserId.isNullOrBlank()) {
+            flowOf(0)
+        } else {
+            assignmentDao.observePendingSubmissionCountForUser(activeUserId)
+        }
+    }
 
     override suspend fun refreshAssignments(skillType: SkillType?): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -172,7 +181,8 @@ class AssignmentRepositoryImpl(
             val nowIso = Instant.now().toString()
             val localId = UUID.randomUUID().toString()
 
-            val onlineResponse = runCatching {
+            var networkFailure = false
+            val onlineResponse = try {
                 apiService.createSubmission(
                     SubmissionCreateDto(
                         assignmentId = assignmentId,
@@ -180,14 +190,32 @@ class AssignmentRepositoryImpl(
                         submissionId = localId,
                     )
                 )
-            }.getOrNull()
+            } catch (_: IOException) {
+                networkFailure = true
+                null
+            }
+
+            if (onlineResponse != null && !onlineResponse.isSuccessful) {
+                val code = onlineResponse.code()
+                if (code in 400..499 && code != 429) {
+                    val msg = when (code) {
+                        400, 422 -> "Bài nộp chưa hợp lệ ($code). Vui lòng kiểm tra nội dung."
+                        401 -> "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+                        403 -> "Bạn không có quyền nộp bài tập này."
+                        404 -> "Bài tập không còn tồn tại trên máy chủ."
+                        else -> "Không thể nộp bài ($code). Vui lòng thử lại."
+                    }
+                    error(msg)
+                }
+                networkFailure = true
+            }
 
             val finalId = if (onlineResponse != null && onlineResponse.isSuccessful && onlineResponse.body() != null) {
                 onlineResponse.body()!!.submissionId
             } else {
                 localId
             }
-            val synced = onlineResponse != null && onlineResponse.isSuccessful
+            val synced = !networkFailure && onlineResponse != null && onlineResponse.isSuccessful
 
             val entity = SubmissionEntity(
                 submissionId = finalId,

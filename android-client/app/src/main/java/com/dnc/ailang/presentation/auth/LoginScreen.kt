@@ -85,7 +85,6 @@ import com.dnc.ailang.presentation.components.SoftCard
 import com.dnc.ailang.presentation.components.SoftPill
 import com.dnc.ailang.presentation.components.ThemeQuickToggleButton
 import com.dnc.ailang.presentation.components.capitalizeEachWord
-import com.dnc.ailang.presentation.components.capitalizeWordStartsWhileTyping
 import com.dnc.ailang.presentation.theme.AilangPalette
 import com.dnc.ailang.presentation.theme.LocalUiSoundManager
 import kotlinx.coroutines.delay
@@ -103,7 +102,7 @@ fun LoginScreen(
         }
     }
 
-    BackHandler(enabled = uiState.showForgotFlow) {
+    BackHandler(enabled = uiState.showForgotFlow && !uiState.forgotLoading) {
         viewModel.goBackForgotStep()
     }
 
@@ -342,7 +341,7 @@ fun LoginContent(
                                 if (register) {
                                     OutlinedTextField(
                                         value = fullName,
-                                        onValueChange = { fullName = capitalizeWordStartsWhileTyping(it) },
+                                        onValueChange = { fullName = it },
                                         label = { Text("Họ và tên") },
                                         leadingIcon = {
                                             Icon(
@@ -597,11 +596,16 @@ private fun ForgotPasswordScreen(
 ) {
     val soundManager = LocalUiSoundManager.current
     var emailInput by remember(email) { mutableStateOf(email) }
-    var otpInput by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
+    var otpInput by remember(email, step) { mutableStateOf("") }
+    var newPassword by remember(email, step) { mutableStateOf("") }
+    var confirmPassword by remember(email, step) { mutableStateOf("") }
     var showNewPw by remember { mutableStateOf(false) }
     var showConfirmPw by remember { mutableStateOf(false) }
+    LaunchedEffect(cooldownSeconds) {
+        if (cooldownSeconds == 30) {
+            otpInput = ""
+        }
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = AilangPalette.Cobalt,

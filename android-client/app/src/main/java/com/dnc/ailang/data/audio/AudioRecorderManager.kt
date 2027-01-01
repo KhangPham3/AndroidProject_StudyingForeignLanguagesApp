@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlin.math.sqrt
 
@@ -83,6 +84,7 @@ class AudioRecorderManager(private val context: Context? = null) {
 
         clearRecordedPcm()
         isRecording = true
+        val lostAudioFocus = AtomicBoolean(false)
         val audioManager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val focusRequest = audioManager?.let { mgr ->
             runCatching {
@@ -97,6 +99,7 @@ class AudioRecorderManager(private val context: Context? = null) {
                         if (change == AudioManager.AUDIOFOCUS_LOSS ||
                             change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                         ) {
+                            lostAudioFocus.set(true)
                             isRecording = false
                         }
                     }
@@ -186,7 +189,9 @@ class AudioRecorderManager(private val context: Context? = null) {
             focusRequest?.let { req ->
                 runCatching { audioManager?.abandonAudioFocusRequest(req) }
             }
-            if (triggeredAutoStop) {
+            if (lostAudioFocus.get()) {
+                onError("Ghi âm đã dừng do ứng dụng khác sử dụng âm thanh.")
+            } else if (triggeredAutoStop) {
                 onAutoStop()
             }
         }

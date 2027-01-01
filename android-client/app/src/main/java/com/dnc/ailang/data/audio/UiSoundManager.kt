@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -54,6 +55,7 @@ class UiSoundManager(
     private val clipCache = ConcurrentHashMap<UiSoundCue, ShortArray>()
     private val soundIds = ConcurrentHashMap<UiSoundCue, Int>()
     private val loadedIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    private val audioTrackSemaphore = Semaphore(2)
 
     private val soundPool: SoundPool? by lazy {
         runCatching {
@@ -179,53 +181,58 @@ class UiSoundManager(
     }
 
     private suspend fun playAudioTrackFallback(cue: UiSoundCue) {
-        runCatching {
-            val samples = clipCache.getOrPut(cue) { synthesizeWithTail(cue) }
-            val minBuffer = AudioTrack.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(SAMPLE_RATE / 8)
-            val bufferSize = maxOf(minBuffer * 2, samples.size * 2, 4096)
+        if (!audioTrackSemaphore.tryAcquire()) return
+        try {
+            runCatching {
+                val samples = clipCache.getOrPut(cue) { synthesizeWithTail(cue) }
+                val minBuffer = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                ).coerceAtLeast(SAMPLE_RATE / 8)
+                val bufferSize = maxOf(minBuffer * 2, samples.size * 2, 4096)
 
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufferSize)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            try {
-                if (track.state != AudioTrack.STATE_INITIALIZED) return@runCatching
-                track.play()
-                var offset = 0
-                while (offset < samples.size) {
-                    val written = track.write(
-                        samples,
-                        offset,
-                        samples.size - offset,
-                        AudioTrack.WRITE_BLOCKING,
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
                     )
-                    if (written <= 0) break
-                    offset += written
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferSize)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+
+                try {
+                    if (track.state != AudioTrack.STATE_INITIALIZED) return@runCatching
+                    track.play()
+                    var offset = 0
+                    while (offset < samples.size) {
+                        val written = track.write(
+                            samples,
+                            offset,
+                            samples.size - offset,
+                            AudioTrack.WRITE_BLOCKING,
+                        )
+                        if (written <= 0) break
+                        offset += written
+                    }
+                    val durationMs = ((samples.size * 1000L) / SAMPLE_RATE) + 140L
+                    delay(durationMs)
+                } finally {
+                    runCatching { track.stop() }
+                    runCatching { track.release() }
                 }
-                val durationMs = ((samples.size * 1000L) / SAMPLE_RATE) + 140L
-                delay(durationMs)
-            } finally {
-                runCatching { track.stop() }
-                runCatching { track.release() }
             }
+        } finally {
+            audioTrackSemaphore.release()
         }
     }
 

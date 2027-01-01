@@ -86,6 +86,9 @@ interface AssignmentDao {
     @Query("UPDATE submissions SET isSynced = 1 WHERE submissionId IN (:submissionIds)")
     suspend fun markSubmissionsSynced(submissionIds: List<String>)
 
+    @Query("SELECT COUNT(*) FROM submissions WHERE userId = :userId AND isSynced = 0")
+    fun observePendingSubmissionCountForUser(userId: String): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM submissions WHERE isSynced = 0")
     fun observePendingSubmissionCount(): Flow<Int>
 
